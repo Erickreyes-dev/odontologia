@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -10,27 +11,12 @@ import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { completeWhatsappEmbeddedSignup, disconnectWhatsappConnection, sendWhatsappTestMessage } from "../actions";
-
-type FacebookLoginResponse = {
-  authResponse?: { code?: string };
-  status?: string;
-};
-
-type FacebookSdk = {
-  init: (options: { appId: string; cookie: boolean; xfbml: boolean; version: string }) => void;
-  login: (
-    callback: (response: FacebookLoginResponse) => void,
-    options: { config_id: string; response_type: string; override_default_response_type: boolean; extras: Record<string, unknown> }
-  ) => void;
-};
-
-declare global {
-  interface Window {
-    fbAsyncInit?: () => void;
-    FB?: FacebookSdk;
-  }
-}
+import {
+  completeWhatsappEmbeddedSignup,
+  disconnectWhatsappConnection,
+  sendWhatsappTestMessage,
+  startWhatsappEmbeddedSignup,
+} from "../actions";
 
 type WhatsappConnectionView = {
   businessAccountId: string;
@@ -51,57 +37,38 @@ type WhatsappConnectionView = {
 type Props = {
   appId: string;
   configId: string;
-  graphVersion: string;
   connection: WhatsappConnectionView | null;
 };
 
-export function WhatsappSettingsClient({ appId, configId, graphVersion, connection }: Props) {
+export function WhatsappSettingsClient({ appId, configId, connection }: Props) {
   const [isPending, startTransition] = useTransition();
-  const [sdkReady, setSdkReady] = useState(false);
   const [testPhone, setTestPhone] = useState("");
   const [testMessage, setTestMessage] = useState("Mensaje de prueba desde MedisoftCore.");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const handledCodeRef = useRef<string | null>(null);
 
   const isConfigured = useMemo(() => Boolean(appId && configId), [appId, configId]);
 
+  // Meta redirige de vuelta a /whatsapp?code=...&state=... (o ?error_reason=... si se canceló).
   useEffect(() => {
-    if (!isConfigured || window.FB) {
-      setSdkReady(Boolean(window.FB));
+    const code = searchParams.get("code");
+    const state = searchParams.get("state");
+    const errorReason = searchParams.get("error_reason") || searchParams.get("error");
+
+    if (errorReason && !code) {
+      const description = searchParams.get("error_description") || undefined;
+      toast.info("No se completó la conexión con Meta. No se guardó ninguna conexión.", { description });
+      router.replace("/whatsapp");
       return;
     }
 
-    window.fbAsyncInit = () => {
-      window.FB?.init({ appId, cookie: true, xfbml: true, version: graphVersion });
-      setSdkReady(true);
-    };
+    if (!code || handledCodeRef.current === code) return;
+    handledCodeRef.current = code;
 
-    const script = document.createElement("script");
-    script.id = "facebook-jssdk";
-    script.src = "https://connect.facebook.net/es_LA/sdk.js";
-    script.async = true;
-    script.defer = true;
-    document.body.appendChild(script);
-  }, [appId, graphVersion, isConfigured]);
-
-  // Se usan refs (no estado) porque el callback de FB.login y el evento postMessage llegan en
-  // momentos distintos y el callback quedaría con un valor viejo del estado.
-  const sessionInfoRef = useRef<Record<string, unknown> | null>(null);
-  const codeRef = useRef<string | null>(null);
-  const submittedRef = useRef(false);
-  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const submitSignup = useCallback(() => {
-    const code = codeRef.current;
-    if (!code || submittedRef.current) return;
-    submittedRef.current = true;
-    if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
-
-    const payload = {
-      ...(sessionInfoRef.current ?? {}),
-      code,
-      pageUrl: `${window.location.origin}${window.location.pathname}`,
-    };
     startTransition(async () => {
-      const result = await completeWhatsappEmbeddedSignup(payload);
+      const result = await completeWhatsappEmbeddedSignup({ code, state: state ?? "" });
+      router.replace("/whatsapp");
       if (!result.ok) {
         toast.error("No se pudo conectar WhatsApp", { description: result.error });
         return;
@@ -112,80 +79,18 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
         toast.success("WhatsApp conectado correctamente.");
       }
     });
-  }, []);
-
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      let hostname = "";
-      try {
-        hostname = new URL(event.origin).hostname;
-      } catch {
-        return;
-      }
-      if (hostname !== "facebook.com" && !hostname.endsWith(".facebook.com")) return;
-      if (typeof event.data !== "string") return;
-
-      let payload: { type?: string; event?: string; data?: Record<string, unknown> };
-      try {
-        payload = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (payload.type !== "WA_EMBEDDED_SIGNUP") return;
-
-      const eventName = payload.event ?? "";
-      if (eventName.startsWith("FINISH")) {
-        sessionInfoRef.current = payload.data ?? null;
-        submitSignup();
-      } else if (eventName === "CANCEL") {
-        const step = typeof payload.data?.current_step === "string" ? ` (paso: ${payload.data.current_step})` : "";
-        toast.info(`Se canceló la conexión con Meta${step}. No se guardó ninguna conexión.`);
-      } else if (eventName === "ERROR") {
-        const message = typeof payload.data?.error_message === "string" ? payload.data.error_message : undefined;
-        toast.error("Meta reportó un error en el registro", { description: message });
-      }
-    };
-
-    window.addEventListener("message", onMessage);
-    return () => {
-      window.removeEventListener("message", onMessage);
-      if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
-    };
-  }, [submitSignup]);
+  }, [router, searchParams]);
 
   const connect = () => {
-    if (!window.FB) {
-      toast.error("El SDK de Meta aún no está listo.");
-      return;
-    }
-
-    sessionInfoRef.current = null;
-    codeRef.current = null;
-    submittedRef.current = false;
-
-    window.FB.login(
-      (response) => {
-        if (!response.authResponse?.code) {
-          toast.info("Se canceló el inicio de sesión de Meta. No se guardó ninguna conexión.");
-          return;
-        }
-
-        codeRef.current = response.authResponse.code;
-        if (sessionInfoRef.current) {
-          submitSignup();
-          return;
-        }
-        // Si el evento FINISH no llega, el servidor resuelve la WABA/número con el token del cliente.
-        fallbackTimerRef.current = setTimeout(submitSignup, 5000);
-      },
-      {
-        config_id: configId,
-        response_type: "code",
-        override_default_response_type: true,
-        // Embedded Signup v4 (v2/v3 deprecados por Meta desde el 15/10/2026).
-        extras: { setup: {} },
+    startTransition(async () => {
+      const result = await startWhatsappEmbeddedSignup();
+      if (!result.ok) {
+        toast.error("No se pudo iniciar la conexión con Meta", { description: result.error });
+        return;
       }
-    );
+      // Misma pestaña: Meta vuelve a redirect_uri con el code, y el code queda ligado a esa URL exacta.
+      window.location.assign(result.url);
+    });
   };
 
   const disconnect = () => {
@@ -233,7 +138,7 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <Button onClick={connect} disabled={!isConfigured || !sdkReady || isPending}>
+            <Button onClick={connect} disabled={!isConfigured || isPending}>
               {isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PlugZap className="mr-2 h-4 w-4" />}
               Conectar WhatsApp
             </Button>

@@ -6,8 +6,8 @@ export const WHATSAPP_NOTIFICATION_TEMPLATE_LANGUAGE = "es";
 
 export type EmbeddedSignupPayload = {
   code?: string;
-  /** URL (origin + pathname) de la página que abrió el diálogo de Meta. */
-  pageUrl?: string;
+  /** state de un solo uso generado al iniciar el flujo. */
+  state?: string;
   business_id?: string;
   businessAccountId?: string;
   phone_number_id?: string;
@@ -35,9 +35,6 @@ export class MetaApiError extends Error {
   }
 }
 
-/** 36008: "Error validating verification code... redirect_uri is identical to the one you used in the OAuth dialog". */
-const REDIRECT_URI_MISMATCH_SUBCODE = 36008;
-const SDK_DEFAULT_REDIRECT_URI = "https://www.facebook.com/connect/login_success.html";
 
 export type MetaPhoneNumber = {
   id: string;
@@ -121,60 +118,25 @@ export function normalizeEmbeddedSignupPayload(payload: EmbeddedSignupPayload) {
 
 /**
  * Intercambia el code de Embedded Signup por el token de integración de negocio del cliente.
- * Meta exige que el redirect_uri coincida con el usado por el diálogo OAuth; con el SDK de JS ese valor
- * no se expone, así que se prueba sin redirect_uri, con la URL de la página que abrió el diálogo
- * y con la URL por defecto del SDK. Solo se reintenta ante errores de redirect_uri (36008 / 191).
+ * El redirect_uri debe ser exactamente el mismo que se envió al diálogo OAuth.
  */
-export async function exchangeEmbeddedSignupCode(code: string, pageUrl?: string | null) {
+export async function exchangeEmbeddedSignupCode(code: string, redirectUri: string) {
   const { appId, appSecret } = getMetaAppCredentials();
-  const candidates: Array<string | null> = [null];
-  if (pageUrl) {
-    const origin = new URL(pageUrl).origin;
-    candidates.push(pageUrl, pageUrl.endsWith("/") ? pageUrl.slice(0, -1) : `${pageUrl}/`, origin, `${origin}/`);
-  }
-  candidates.push(SDK_DEFAULT_REDIRECT_URI);
-  console.info("Embedded Signup: intercambiando code", { pageUrl: pageUrl ?? "(sin pageUrl)" });
-
-  const attempts: string[] = [];
-  for (const redirectUri of [...new Set(candidates)]) {
-    const query: Record<string, string> = { client_id: appId, client_secret: appSecret, code };
-    if (redirectUri !== null) query.redirect_uri = redirectUri;
-
-    try {
-      const body = await graphRequest<{ access_token?: string }>("oauth/access_token", {
-        query,
-        fallbackError: "No se pudo intercambiar el código de Meta.",
-      });
-      if (!body.access_token) throw new Error("Meta no devolvió un token de acceso.");
-      console.info("Embedded Signup: code intercambiado", { redirectUri: redirectUri ?? "(sin redirect_uri)" });
-      return body.access_token;
-    } catch (error) {
-      if (!isRetryableRedirectError(error)) throw error;
-      const label = redirectUri ?? "(sin redirect_uri)";
-      attempts.push(`${label}: ${(error as Error).message}`);
-      console.warn("Embedded Signup: redirect_uri rechazado, probando siguiente opción", {
-        redirectUri: label,
-        code: (error as MetaApiError).code,
-        subcode: (error as MetaApiError).subcode,
-        message: (error as Error).message,
-      });
+  try {
+    const body = await graphRequest<{ access_token?: string }>("oauth/access_token", {
+      query: { client_id: appId, client_secret: appSecret, code, redirect_uri: redirectUri },
+      fallbackError: "No se pudo intercambiar el código de Meta.",
+    });
+    if (!body.access_token) throw new Error("Meta no devolvió un token de acceso.");
+    return body.access_token;
+  } catch (error) {
+    if (error instanceof MetaApiError && (error.code === 191 || error.subcode === 36008)) {
+      throw new Error(
+        `${error.message} (redirect_uri usado: ${redirectUri}). Agrega esa URL exacta en "Valid OAuth Redirect URIs" de Facebook Login for Business.`
+      );
     }
+    throw error;
   }
-
-  throw new Error(
-    `Meta rechazó el código de autorización. Revisa "App Domains" y "Valid OAuth Redirect URIs" en la app de Meta. Intentos: ${attempts.join(" | ")}`
-  );
-}
-
-/**
- * 36008: redirect_uri distinto al del diálogo. 191: el dominio del redirect_uri no está en App Domains.
- * En ambos casos se puede probar con otro redirect_uri (el code no se consume si el intercambio falla).
- */
-function isRetryableRedirectError(error: unknown) {
-  return (
-    error instanceof MetaApiError &&
-    (error.subcode === REDIRECT_URI_MISMATCH_SUBCODE || error.code === 191 || /Can't load URL/i.test(error.message))
-  );
 }
 
 /** Devuelve los WABA IDs a los que el token del cliente tiene acceso (granular scopes). */

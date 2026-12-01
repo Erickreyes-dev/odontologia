@@ -24,7 +24,6 @@ export default async function WhatsappPage() {
       <WhatsappSettingsClient
         appId={process.env.NEXT_PUBLIC_META_APP_ID || ""}
         configId={process.env.NEXT_PUBLIC_META_WHATSAPP_CONFIG_ID || ""}
-        graphVersion={process.env.NEXT_PUBLIC_META_GRAPH_VERSION || process.env.META_GRAPH_VERSION || "v21.0"}
         connection={connection ? {
           businessAccountId: connection.businessAccountId,
           wabaId: connection.wabaId,

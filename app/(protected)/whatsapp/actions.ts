@@ -1,6 +1,6 @@
 "use server";
 
-import { randomInt } from "crypto";
+import { randomBytes, randomInt, timingSafeEqual } from "crypto";
 import { getSessionPermisos } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { getTenantContext } from "@/lib/tenant";
@@ -19,7 +19,7 @@ import {
 import { decryptSecret, encryptSecret } from "@/lib/whatsapp-crypto";
 import { sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 
 async function assertCanEditWhatsapp() {
   const permisos = await getSessionPermisos();
@@ -28,39 +28,91 @@ async function assertCanEditWhatsapp() {
   }
 }
 
-/** Solo se acepta como redirect_uri una URL https de nuestro dominio (o localhost en desarrollo). */
-function normalizeDomain(value: string | null | undefined) {
-  return (value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .split("/")[0]
-    .split(":")[0]
-    .replace(/^\./, "")
-    .replace(/^www\./, "");
-}
+const SIGNUP_COOKIE = "wa_signup";
+const SIGNUP_TTL_SECONDS = 15 * 60;
+
+type SignupCookie = { state: string; tenantId: string; redirectUri: string };
 
 /**
- * Solo se acepta como redirect_uri una URL de nuestro propio sitio: el host de la petición actual
- * (la página que abrió el diálogo de Meta) o el dominio raíz configurado.
+ * redirect_uri explícito del diálogo de Meta. Debe estar EXACTAMENTE en "Valid OAuth Redirect URIs"
+ * de la app. Se usa el mismo valor al intercambiar el code, por eso ya no hay que adivinarlo.
  */
-function sanitizeSignupPageUrl(value: unknown) {
-  if (typeof value !== "string" || !value) return null;
-  try {
-    const url = new URL(value);
-    const hostname = normalizeDomain(url.hostname);
-    const requestHost = normalizeDomain(headers().get("x-forwarded-host") || headers().get("host"));
-    const allowed = [requestHost, normalizeDomain(process.env.ROOT_DOMAIN), normalizeDomain(process.env.NEXT_PUBLIC_APP_URL)].filter(Boolean);
-    const isLocal = hostname === "localhost" || hostname.endsWith(".localhost");
-    const isOwnDomain = allowed.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
-    if (!isLocal && (url.protocol !== "https:" || !isOwnDomain)) {
-      console.warn("Embedded Signup: pageUrl descartada", { pageUrl: value, allowed });
-      return null;
-    }
-    return `${url.origin}${url.pathname}`;
-  } catch {
-    return null;
+function getSignupRedirectUri() {
+  const override = process.env.META_WHATSAPP_REDIRECT_URI?.trim();
+  if (override) return override;
+
+  const requestHeaders = headers();
+  const host = (requestHeaders.get("x-forwarded-host") || requestHeaders.get("host") || "").split(",")[0].trim();
+  const isLocal = /^(localhost|127.0.0.1)(:d+)?$/.test(host) || host.endsWith(".localhost");
+  const proto = isLocal ? (requestHeaders.get("x-forwarded-proto") || "http").split(",")[0].trim() : "https";
+  return `${proto}://${host}/whatsapp`;
+}
+
+function getMetaDialogConfig() {
+  const appId = process.env.META_APP_ID || process.env.NEXT_PUBLIC_META_APP_ID;
+  const configId = process.env.NEXT_PUBLIC_META_WHATSAPP_CONFIG_ID;
+  const version = process.env.META_GRAPH_VERSION || process.env.NEXT_PUBLIC_META_GRAPH_VERSION || "v21.0";
+  if (!appId || !configId) {
+    throw new Error("Configura NEXT_PUBLIC_META_APP_ID y NEXT_PUBLIC_META_WHATSAPP_CONFIG_ID.");
   }
+  return { appId, configId, version };
+}
+
+/** Inicia Embedded Signup: guarda un state de un solo uso y devuelve la URL del diálogo de Meta. */
+export async function startWhatsappEmbeddedSignup(): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  try {
+    await assertCanEditWhatsapp();
+    const { tenantId } = await getTenantContext();
+    const { appId, configId, version } = getMetaDialogConfig();
+    const redirectUri = getSignupRedirectUri();
+    const state = randomBytes(32).toString("hex");
+
+    const cookie: SignupCookie = { state, tenantId, redirectUri };
+    cookies().set(SIGNUP_COOKIE, JSON.stringify(cookie), {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: SIGNUP_TTL_SECONDS,
+    });
+
+    const url = new URL(`https://www.facebook.com/${version}/dialog/oauth`);
+    url.searchParams.set("client_id", appId);
+    url.searchParams.set("config_id", configId);
+    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("state", state);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("override_default_response_type", "true");
+    url.searchParams.set("extras", JSON.stringify({ setup: {} }));
+
+    return { ok: true, url: url.toString() };
+  } catch (error) {
+    console.error("Error iniciando Embedded Signup de WhatsApp:", error);
+    return { ok: false, error: errorMessage(error, "No se pudo iniciar la conexión con Meta.") };
+  }
+}
+
+/** Valida y consume el state guardado al iniciar el flujo (protege contra CSRF y mezcla de tenants). */
+function consumeSignupState(state: unknown, tenantId: string): SignupCookie {
+  const raw = cookies().get(SIGNUP_COOKIE)?.value;
+  cookies().delete(SIGNUP_COOKIE);
+  if (!raw || typeof state !== "string" || !state) {
+    throw new Error("La sesión de conexión con Meta expiró. Haz clic en Conectar WhatsApp de nuevo.");
+  }
+
+  let stored: SignupCookie;
+  try {
+    stored = JSON.parse(raw) as SignupCookie;
+  } catch {
+    throw new Error("La sesión de conexión con Meta no es válida. Intenta de nuevo.");
+  }
+
+  const expected = Buffer.from(stored.state || "");
+  const received = Buffer.from(state);
+  if (expected.length !== received.length || !timingSafeEqual(expected, received) || stored.tenantId !== tenantId) {
+    throw new Error("La respuesta de Meta no corresponde a esta sesión. Intenta conectar de nuevo.");
+  }
+  return stored;
 }
 
 function errorMessage(error: unknown, fallback: string) {
@@ -86,7 +138,8 @@ export async function completeWhatsappEmbeddedSignup(
     const code = typeof payload?.code === "string" ? payload.code.trim() : "";
     if (!code) throw new Error("Meta no devolvió el código de autorización. Intenta conectar de nuevo.");
 
-    const accessToken = await exchangeEmbeddedSignupCode(code, sanitizeSignupPageUrl(payload.pageUrl));
+    const { redirectUri } = consumeSignupState(payload?.state, tenantId);
+    const accessToken = await exchangeEmbeddedSignupCode(code, redirectUri);
     const normalized = normalizeEmbeddedSignupPayload(payload);
 
     // 2. Resolver y validar la WABA con el token del cliente (no confiar en lo que manda el navegador).
@@ -94,7 +147,11 @@ export async function completeWhatsappEmbeddedSignup(
     if (!wabaId) {
       const granted = await fetchGrantedWabaIds(accessToken);
       if (granted.length !== 1) {
-        throw new Error("No se pudo identificar la cuenta de WhatsApp Business autorizada. Intenta conectar de nuevo.");
+        throw new Error(
+          granted.length
+            ? "Autorizaste más de una cuenta de WhatsApp Business. Vuelve a conectar y selecciona solo la de esta clínica."
+            : "Meta no devolvió ninguna cuenta de WhatsApp Business autorizada. Intenta conectar de nuevo."
+        );
       }
       wabaId = granted[0];
     }
@@ -108,7 +165,11 @@ export async function completeWhatsappEmbeddedSignup(
         : undefined;
 
     if (!phone) {
-      throw new Error("El número seleccionado no pertenece a la cuenta de WhatsApp Business autorizada.");
+      throw new Error(
+        !normalized.phoneNumberId && phoneNumbers.length > 1
+          ? "La cuenta de WhatsApp Business autorizada tiene varios números. Contacta a soporte para elegir cuál conectar."
+          : "No se encontró un número válido en la cuenta de WhatsApp Business autorizada."
+      );
     }
 
     // 3. Un número solo puede estar activo en una clínica.
@@ -152,9 +213,9 @@ export async function completeWhatsappEmbeddedSignup(
       warnings.push(`Plantilla de notificaciones: ${errorMessage(error, "no se pudo crear.")}`);
     }
 
-    const { code: _omitCode, pageUrl: _omitPageUrl, ...safePayload } = payload;
+    const { code: _omitCode, state: _omitState, ...safePayload } = payload;
     void _omitCode;
-    void _omitPageUrl;
+    void _omitState;
 
     const data = {
       businessAccountId: normalized.businessAccountId ?? "",
