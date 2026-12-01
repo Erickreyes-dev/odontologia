@@ -95,7 +95,11 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
     submittedRef.current = true;
     if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
 
-    const payload = { ...(sessionInfoRef.current ?? {}), code };
+    const payload = {
+      ...(sessionInfoRef.current ?? {}),
+      code,
+      pageUrl: `${window.location.origin}${window.location.pathname}`,
+    };
     startTransition(async () => {
       const result = await completeWhatsappEmbeddedSignup(payload);
       if (!result.ok) {
@@ -178,7 +182,8 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
         config_id: configId,
         response_type: "code",
         override_default_response_type: true,
-        extras: { sessionInfoVersion: 3, setup: {} },
+        // Embedded Signup v4 (v2/v3 deprecados por Meta desde el 15/10/2026).
+        extras: { setup: {} },
       }
     );
   };

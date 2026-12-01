@@ -6,6 +6,8 @@ export const WHATSAPP_NOTIFICATION_TEMPLATE_LANGUAGE = "es";
 
 export type EmbeddedSignupPayload = {
   code?: string;
+  /** URL (origin + pathname) de la página que abrió el diálogo de Meta. */
+  pageUrl?: string;
   business_id?: string;
   businessAccountId?: string;
   phone_number_id?: string;
@@ -24,12 +26,18 @@ type MetaErrorBody = { error?: { message?: string; code?: number; error_subcode?
 
 export class MetaApiError extends Error {
   code?: number;
-  constructor(message: string, code?: number) {
+  subcode?: number;
+  constructor(message: string, code?: number, subcode?: number) {
     super(message);
     this.name = "MetaApiError";
     this.code = code;
+    this.subcode = subcode;
   }
 }
+
+/** 36008: "Error validating verification code... redirect_uri is identical to the one you used in the OAuth dialog". */
+const REDIRECT_URI_MISMATCH_SUBCODE = 36008;
+const SDK_DEFAULT_REDIRECT_URI = "https://www.facebook.com/connect/login_success.html";
 
 export type MetaPhoneNumber = {
   id: string;
@@ -92,7 +100,7 @@ async function graphRequest<T>(
   }
 
   if (!response.ok || payload?.error) {
-    throw new MetaApiError(payload?.error?.message || fallbackError, payload?.error?.code);
+    throw new MetaApiError(payload?.error?.message || fallbackError, payload?.error?.code, payload?.error?.error_subcode);
   }
 
   return payload as T;
@@ -111,16 +119,41 @@ export function normalizeEmbeddedSignupPayload(payload: EmbeddedSignupPayload) {
   };
 }
 
-/** Intercambia el code de Embedded Signup por el token de integración de negocio del cliente. */
-export async function exchangeEmbeddedSignupCode(code: string) {
+/**
+ * Intercambia el code de Embedded Signup por el token de integración de negocio del cliente.
+ * Meta exige que el redirect_uri coincida con el usado por el diálogo OAuth; con el SDK de JS ese valor
+ * no se expone, así que se prueba sin redirect_uri, con la URL de la página que abrió el diálogo
+ * y con la URL por defecto del SDK. Solo se reintenta ante el error de redirect_uri (subcode 36008).
+ */
+export async function exchangeEmbeddedSignupCode(code: string, pageUrl?: string | null) {
   const { appId, appSecret } = getMetaAppCredentials();
-  const body = await graphRequest<{ access_token?: string }>("oauth/access_token", {
-    query: { client_id: appId, client_secret: appSecret, code },
-    fallbackError: "No se pudo intercambiar el código de Meta.",
-  });
+  const candidates: Array<string | null> = [null];
+  if (pageUrl) candidates.push(pageUrl, pageUrl.endsWith("/") ? pageUrl.slice(0, -1) : `${pageUrl}/`);
+  candidates.push(SDK_DEFAULT_REDIRECT_URI);
 
-  if (!body.access_token) throw new Error("Meta no devolvió un token de acceso.");
-  return body.access_token;
+  let lastError: unknown = null;
+  for (const redirectUri of [...new Set(candidates)]) {
+    const query: Record<string, string> = { client_id: appId, client_secret: appSecret, code };
+    if (redirectUri !== null) query.redirect_uri = redirectUri;
+
+    try {
+      const body = await graphRequest<{ access_token?: string }>("oauth/access_token", {
+        query,
+        fallbackError: "No se pudo intercambiar el código de Meta.",
+      });
+      if (!body.access_token) throw new Error("Meta no devolvió un token de acceso.");
+      console.info("Embedded Signup: code intercambiado", { redirectUri: redirectUri ?? "(sin redirect_uri)" });
+      return body.access_token;
+    } catch (error) {
+      lastError = error;
+      if (!(error instanceof MetaApiError) || error.subcode !== REDIRECT_URI_MISMATCH_SUBCODE) throw error;
+      console.warn("Embedded Signup: redirect_uri no coincide, probando siguiente opción", {
+        redirectUri: redirectUri ?? "(sin redirect_uri)",
+      });
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("No se pudo intercambiar el código de Meta.");
 }
 
 /** Devuelve los WABA IDs a los que el token del cliente tiene acceso (granular scopes). */

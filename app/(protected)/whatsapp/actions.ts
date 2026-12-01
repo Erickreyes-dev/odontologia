@@ -27,6 +27,22 @@ async function assertCanEditWhatsapp() {
   }
 }
 
+/** Solo se acepta como redirect_uri una URL https de nuestro dominio (o localhost en desarrollo). */
+function sanitizeSignupPageUrl(value: unknown) {
+  if (typeof value !== "string" || !value) return null;
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.toLowerCase();
+    const rootDomain = (process.env.ROOT_DOMAIN || "").replace(/^\./, "").toLowerCase();
+    const isLocal = hostname === "localhost" || hostname.endsWith(".localhost");
+    const isOwnDomain = Boolean(rootDomain) && (hostname === rootDomain || hostname.endsWith(`.${rootDomain}`));
+    if (!isLocal && (url.protocol !== "https:" || !isOwnDomain)) return null;
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
@@ -50,7 +66,7 @@ export async function completeWhatsappEmbeddedSignup(
     const code = typeof payload?.code === "string" ? payload.code.trim() : "";
     if (!code) throw new Error("Meta no devolvió el código de autorización. Intenta conectar de nuevo.");
 
-    const accessToken = await exchangeEmbeddedSignupCode(code);
+    const accessToken = await exchangeEmbeddedSignupCode(code, sanitizeSignupPageUrl(payload.pageUrl));
     const normalized = normalizeEmbeddedSignupPayload(payload);
 
     // 2. Resolver y validar la WABA con el token del cliente (no confiar en lo que manda el navegador).
@@ -116,8 +132,9 @@ export async function completeWhatsappEmbeddedSignup(
       warnings.push(`Plantilla de notificaciones: ${errorMessage(error, "no se pudo crear.")}`);
     }
 
-    const { code: _omitCode, ...safePayload } = payload;
+    const { code: _omitCode, pageUrl: _omitPageUrl, ...safePayload } = payload;
     void _omitCode;
+    void _omitPageUrl;
 
     const data = {
       businessAccountId: normalized.businessAccountId ?? "",
