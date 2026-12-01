@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -15,6 +16,7 @@ export async function createOrdenCobro(
   data: CreateOrdenCobroInput
 ): Promise<{ success: true; data: OrdenCobroWithRelations } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_pagos");
     const validated = CreateOrdenCobroSchema.parse(data);
 
     const [paciente, plan, financiamiento] = await Promise.all([
@@ -171,6 +173,7 @@ export async function anularOrdenCobro(
   ordenId: string
 ): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_pago");
     await prisma.ordenDeCobro.updateMany({
       where: await tenantWhere<Prisma.OrdenDeCobroWhereInput>({ id: ordenId }),
       data: { estado: "ANULADA" },

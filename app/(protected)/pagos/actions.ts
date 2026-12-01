@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -202,6 +203,7 @@ export async function createFinanciamiento(
   | { success: false; error: string }
 > {
   try {
+  await requirePermission("crear_financiamiento");
     const montoPlan =
       data.planTratamientoId ? await calcularMontoPendientePlan(data.planTratamientoId) : null;
     const validated = CreateFinanciamientoSchema.parse({
@@ -352,6 +354,7 @@ export async function createPago(
  data: CreatePagoInput
 ): Promise<{ success: true; data: PagoWithRelations } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_pagos");
     const validated = CreatePagoSchema.parse(data);
     const monto = validated.monto;
 
@@ -1039,6 +1042,7 @@ export async function revertPago(
   pagoId: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_pago");
     const pago = await prisma.pago.findFirst({
       where: await tenantWhere<Prisma.PagoWhereInput>({ id: pagoId }),
       include: { cuotas: true, ordenCobro: true },
@@ -1101,6 +1105,7 @@ export async function sendPagoEmail(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("ver_pagos");
     if (!id) return { success: false, error: "ID del pago es requerido" };
 
     const pago = await prisma.pago.findFirst({
@@ -1155,6 +1160,7 @@ export async function sendPagoWhatsapp(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("ver_pagos");
     if (!id) return { success: false, error: "ID del pago es requerido" };
 
     const pago = await prisma.pago.findFirst({

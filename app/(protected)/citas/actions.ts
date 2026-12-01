@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -407,6 +408,7 @@ export async function createCita(
   options?: { sendEmailToPaciente?: boolean }
 ): Promise<{ success: true; data: Cita } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_citas");
     const validatedData = CitaSchema.parse({
       ...data,
       estado: data.estado || "programada",
@@ -497,6 +499,7 @@ export async function updateCita(
   data: Partial<Cita>
 ): Promise<{ success: true; data: Cita } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_citas");
     if (!id) {
       return { success: false, error: "ID de la cita es requerido" };
     }
@@ -566,6 +569,7 @@ export async function deleteCita(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_citas");
     if (!id) {
       return { success: false, error: "ID de la cita es requerido" };
     }
@@ -594,6 +598,7 @@ export async function cambiarEstadoCita(
   estado: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_citas");
     if (!id) {
       return { success: false, error: "ID de la cita es requerido" };
     }
@@ -625,6 +630,7 @@ export async function sendCitaEmail(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("ver_citas");
     if (!id) return { success: false, error: "ID de la cita es requerido" };
 
     const cita = await prisma.cita.findFirst({
@@ -676,6 +682,7 @@ export async function sendCitaWhatsapp(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("ver_citas");
     if (!id) return { success: false, error: "ID de la cita es requerido" };
 
     const cita = await prisma.cita.findFirst({

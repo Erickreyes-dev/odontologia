@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { Producto } from "./schema";
@@ -49,6 +50,7 @@ export async function getProductoById(id: string): Promise<Producto | null> {
 }
 
 export async function postProducto(data: Producto) {
+  await requirePermission("crear_inventario");
   const producto = await prisma.producto.create({
     data: await withTenantData({
       id: randomUUID(),
@@ -76,6 +78,7 @@ export async function postProducto(data: Producto) {
 }
 
 export async function putProducto(data: Producto) {
+  await requirePermission("editar_inventario");
   const existing = await prisma.producto.findFirst({ where: await tenantWhere<Prisma.ProductoWhereInput>({ id: data.id! }) });
   if (!existing) throw new Error("Producto no encontrado en la clínica");
 
@@ -164,6 +167,7 @@ export async function getInventarioHistorial(fechaInicio?: Date, fechaFin?: Date
 
 
 export async function sincronizarStockProducto(formData: FormData) {
+  await requirePermission("editar_inventario");
   const productoId = String(formData.get("productoId") ?? "");
   const fechaInicioValue = String(formData.get("fechaInicio") ?? "");
   const fechaFinValue = String(formData.get("fechaFin") ?? "");

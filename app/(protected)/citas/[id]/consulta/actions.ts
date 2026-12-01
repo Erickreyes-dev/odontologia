@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { deleteTenantFileFromS3 } from "@/lib/s3";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
@@ -322,6 +323,7 @@ export async function upsertConsulta(
   data: Consulta
 ): Promise<{ success: true; data: Consulta } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_citas", "crear_citas");
     const validatedData = ConsultaSchema.parse(data);
     const { tenantId } = await getTenantContext();
     const cita = await prisma.cita.findFirst({
@@ -566,6 +568,7 @@ export async function finalizarConsulta(
   | { success: false; error: string }
 > {
   try {
+  await requirePermission("editar_citas", "crear_citas");
     const validatedData = ConsultaSchema.parse(data);
     const { tenantId } = await getTenantContext();
     const cita = await prisma.cita.findFirst({
@@ -967,6 +970,7 @@ export async function getArchivosConsulta(consultaId: string) {
 
 export async function registrarArchivoConsulta(input: { ownerId: string; nombre: string; key: string; mimeType?: string; size?: number }) {
   try {
+  await requirePermission("editar_citas", "crear_citas");
     const { tenantId } = await getTenantContext();
     const consulta = await prisma.consulta.findFirst({ where: await tenantWhere<Prisma.ConsultaWhereInput>({ id: input.ownerId }), select: { id: true } });
     if (!consulta) return { success: false as const, error: "Consulta no encontrada" };
@@ -982,6 +986,7 @@ export async function registrarArchivoConsulta(input: { ownerId: string; nombre:
 
 export async function eliminarArchivoConsulta(id: string) {
   try {
+  await requirePermission("editar_citas", "crear_citas");
     const archivo = await prisma.consultaArchivo.findFirst({ where: await tenantWhere<Prisma.ConsultaArchivoWhereInput>({ id }) });
     if (!archivo) return { success: false as const, error: "Archivo no encontrado" };
     await deleteTenantFileFromS3(archivo.key);

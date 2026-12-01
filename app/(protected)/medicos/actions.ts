@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { Medico, MedicoSchema } from "./schema";
@@ -117,6 +118,7 @@ export async function getMedicoById(idEmpleado: string): Promise<Medico | null> 
  */
 export async function createMedico(data: Medico): Promise<{ success: true; data: Medico } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_medicos");
     const validatedData = MedicoSchema.parse({
       ...data,
       activo: data.activo ?? true,
@@ -156,6 +158,7 @@ export async function updateMedico(
   data: Partial<Medico>
 ): Promise<{ success: true; data: Medico } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_medicos");
     if (!id) return { success: false, error: "ID del empleado es requerido" };
 
     const validatedData = MedicoSchema.partial().parse(data);
@@ -197,6 +200,7 @@ export async function deleteMedico(
   id: string
 ): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_medicos");
     if (!id) return { success: false, error: "ID del medico es requerido" };
 
     await prisma.medico.deleteMany({

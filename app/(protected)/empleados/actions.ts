@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { Empleado } from "./schema"; // Asegúrate de que `EmployeeImportDto` contenga todos los campos importados del Excel
@@ -96,6 +97,7 @@ export async function getEmpleadoById(id: string): Promise<Empleado | null> {
  * Crea un nuevo empleado
  */
 export async function createEmpleado(data: Empleado): Promise<Empleado> {
+  await requirePermission("crear_empleados");
   const id = randomUUID();
   const r = await prisma.empleados.create({
     data: await withTenantData({
@@ -123,6 +125,7 @@ export async function updateEmpleado(
   id: string,
   data: Partial<Empleado>
 ): Promise<Empleado | null> {
+  await requirePermission("editar_empleado");
   const existing = await prisma.empleados.findFirst({ where: await tenantWhere<Prisma.EmpleadosWhereInput>({ id }) });
   if (!existing) return null;
 

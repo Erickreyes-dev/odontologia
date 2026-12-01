@@ -103,7 +103,7 @@ export async function DELETE(
 
     // 3. Validar que la clave (key) pertenezca al tenant actual y a la carpeta especificada
     const expectedPrefix = `tenants/${session.TenantSlug}/${folder}/`;
-    if (!key.startsWith(expectedPrefix)) {
+    if (typeof key !== "string" || !key.startsWith(expectedPrefix) || key.split("/").some((s: string) => s === ".." || s === ".")) {
       return NextResponse.json({ error: "No autorizado para eliminar este archivo" }, { status: 403 });
     }
 

@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { getSession } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { capturePaypalOrder, createPaypalOrder, getPaypalApprovalLink, getPaypalOrder } from "@/lib/paypal";
@@ -83,6 +84,7 @@ export async function createCheckoutForPlan(
   selectedPaqueteId?: string,
   cardHolderName?: string,
 ) {
+  await requirePermission("editar_tenant");
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 
@@ -138,6 +140,7 @@ export async function createPaypalSdkOrderForPlan(
   selectedPaqueteId?: string,
   cardHolderName?: string,
 ) {
+  await requirePermission("editar_tenant");
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 
@@ -184,6 +187,7 @@ export async function createPaypalSdkOrderForPlan(
 }
 
 export async function capturePaypalAndCreateInvoice(orderId: string) {
+  await requirePermission("editar_tenant");
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 
@@ -301,6 +305,7 @@ export async function capturePaypalAndCreateInvoice(orderId: string) {
 }
 
 export async function saveTenantBillingProfile(input: BillingProfileInput) {
+  await requirePermission("editar_tenant");
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 
@@ -325,17 +330,9 @@ export async function saveTenantBillingProfile(input: BillingProfileInput) {
   return { success: true as const };
 }
 
-export async function markInvoiceAsPaid(invoiceId: string, captureId: string) {
-  await prisma.tenantInvoice.update({
-    where: { id: invoiceId },
-    data: { estado: "pagada", paypalCaptureId: captureId, fechaPago: new Date() },
-  });
-
-  revalidatePath("/billing");
-  return { success: true as const };
-}
 
 export async function createNewTenantInvoice(periodoPlan: "mensual" | "trimestral" | "semestral" | "anual") {
+  await requirePermission("editar_tenant");
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 

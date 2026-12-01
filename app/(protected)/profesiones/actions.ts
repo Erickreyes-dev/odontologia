@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from '@/lib/prisma';
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
@@ -49,6 +50,7 @@ export async function getProfesionesActivas(): Promise<Profesion[]> {
  */
 export async function deleteProfesion(id: string): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_profesiones");
     if (!id) {
       return { success: false, error: "ID del la profesion es requerido" };
     }
@@ -94,6 +96,7 @@ export async function getProfesionById(id: string): Promise<Profesion | null> {
  */
 export async function createProfesion(data: Profesion): Promise<{ success: true; data: Profesion } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_profesiones");
     // Validar datos con Zod
     const validatedData = ProfesionSchema.parse({
       ...data,
@@ -135,6 +138,7 @@ export async function createProfesion(data: Profesion): Promise<{ success: true;
  */
 export async function updateProfesion(id: string, data: Partial<Profesion>): Promise<{ success: true; data: Profesion } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_profesiones");
     if (!id) {
       return { success: false, error: "ID del profesion es requerido" };
     }

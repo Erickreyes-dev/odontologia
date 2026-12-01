@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from '@/lib/prisma';
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
@@ -49,6 +50,7 @@ export async function getConsultoriosActios(): Promise<Consultorio[]> {
  */
 export async function deleteConsultorio(id: string): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_consultorios");
     if (!id) {
       return { success: false, error: "ID del consultorio es requerido" };
     }
@@ -94,6 +96,7 @@ export async function getConsultorioById(id: string): Promise<Consultorio | null
  */
 export async function createConsultorio(data: Consultorio): Promise<{ success: true; data: Consultorio } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_consultorios");
     // Validar datos con Zod
     const validatedData = ConsultorioSchema.parse({
       ...data,
@@ -135,6 +138,7 @@ export async function createConsultorio(data: Consultorio): Promise<{ success: t
  */
 export async function updateConsultorio(id: string, data: Partial<Consultorio>): Promise<{ success: true; data: Consultorio } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_consultorios");
     if (!id) {
       return { success: false, error: "ID del consultorio es requerido" };
     }

@@ -1,10 +1,12 @@
 
 "use server";
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma"; // Asegúrate de importar correctamente tu cliente de Prisma
 import { randomUUID } from "crypto";
 import { PermisosRol, Rol as RolDTO } from "./schema";
 import { Prisma } from "@/lib/generated/prisma";
 import { tenantWhere, withTenantData } from "@/lib/tenant-query";
+import { PLATFORM_PERMISSIONS, TENANT_PERMISSIONS } from "@/lib/permission-catalog";
 
 export async function getRolesPermisos(): Promise<RolDTO[]> {
   try {
@@ -66,15 +68,50 @@ export async function getRolesPermisosActivos(): Promise<RolDTO[]> {
   }
 }
 
+const TENANT_PERMISSION_NAMES = new Set(TENANT_PERMISSIONS.map((permission) => permission.nombre));
+const PLATFORM_PERMISSION_NAMES = new Set(PLATFORM_PERMISSIONS.map((permission) => permission.nombre));
+
+/**
+ * Devuelve solo los IDs de permisos que el usuario puede asignar: los del catálogo de clínica y,
+ * únicamente para administradores de plataforma, los de plataforma. Evita que una clínica
+ * se asigne permisos globales (p. ej. gestionar_tenants) enviando su ID directamente.
+ */
+async function filterAssignablePermisoIds(ids: string[], sessionPermisos: string[]) {
+  const uniqueIds = [...new Set(ids.filter((id) => typeof id === "string" && id))];
+  if (!uniqueIds.length) return [];
+
+  const canAssignPlatform = sessionPermisos.includes("gestionar_tenants");
+  const permisos = await prisma.permiso.findMany({
+    where: { id: { in: uniqueIds }, activo: true },
+    select: { id: true, nombre: true },
+  });
+
+  return permisos
+    .filter((permiso) => TENANT_PERMISSION_NAMES.has(permiso.nombre) || (canAssignPlatform && PLATFORM_PERMISSION_NAMES.has(permiso.nombre)))
+    .map((permiso) => permiso.id);
+}
+
 export async function putRol({ rol }: { rol: RolDTO }): Promise<RolDTO | null> {
-  // Preparamos los nuevos permisos para crear las filas intermedias
-  const permisosCreate = rol.permisos.map((p: PermisosRol) => ({
-    permiso: { connect: { id: p.id } },
-  }));
+  const session = await requirePermission("editar_roles");
 
   try {
-    const existing = await prisma.rol.findFirst({ where: await tenantWhere<Prisma.RolWhereInput>({ id: rol.id! }) });
+    const existing = await prisma.rol.findFirst({
+      where: await tenantWhere<Prisma.RolWhereInput>({ id: rol.id! }),
+      include: { permisos: { include: { permiso: { select: { id: true, nombre: true } } } } },
+    });
     if (!existing) return null;
+
+    const assignableIds = await filterAssignablePermisoIds(
+      rol.permisos.map((p: PermisosRol) => p.id),
+      session.Permiso ?? []
+    );
+    // Los permisos de plataforma que el rol ya tenía se conservan (la pantalla no los muestra).
+    const preservedPlatformIds = existing.permisos
+      .filter((rp) => PLATFORM_PERMISSION_NAMES.has(rp.permiso.nombre))
+      .map((rp) => rp.permiso.id);
+    const permisosCreate = [...new Set([...assignableIds, ...preservedPlatformIds])].map((id) => ({
+      permiso: { connect: { id } },
+    }));
 
     const updated = await prisma.rol.update({
       where: { id: existing.id },
@@ -157,6 +194,11 @@ export async function postRol({
   rol: RolDTO;
 }): Promise<RolDTO | null> {
   try {
+    const session = await requirePermission("crear_roles");
+    const assignableIds = await filterAssignablePermisoIds(
+      rol.permisos.map((p: PermisosRol) => p.id),
+      session.Permiso ?? []
+    );
     const created = await prisma.rol.create({
       data: await withTenantData({
         // Generamos un UUID para el rol
@@ -165,8 +207,8 @@ export async function postRol({
         descripcion: rol.descripcion,
         activo: rol.activo ?? true,
         permisos: {
-          create: rol.permisos.map((p: PermisosRol) => ({
-            permiso: { connect: { id: p.id } },
+          create: assignableIds.map((id) => ({
+            permiso: { connect: { id } },
           })),
         },
       }),

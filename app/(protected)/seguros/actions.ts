@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from '@/lib/prisma';
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
@@ -49,6 +50,7 @@ export async function getSegurosActivos(): Promise<Seguro[]> {
  */
 export async function deleteSeguro(id: string): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_seguros");
     if (!id) {
       return { success: false, error: "ID del seguro es requerido" };
     }
@@ -94,6 +96,7 @@ export async function getSeguroById(id: string): Promise<Seguro | null> {
  */
 export async function createSeguro(data: Seguro): Promise<{ success: true; data: Seguro } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_seguros");
     // Validar datos con Zod
     const validatedData = SeguroSchema.parse({
       ...data,
@@ -135,6 +138,7 @@ export async function createSeguro(data: Seguro): Promise<{ success: true; data:
  */
 export async function updateSeguro(id: string, data: Partial<Seguro>): Promise<{ success: true; data: Seguro } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_seguros");
     if (!id) {
       return { success: false, error: "ID del seguro es requerido" };
     }

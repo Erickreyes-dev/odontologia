@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { getSession } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
@@ -19,6 +20,7 @@ export async function getQuickActionCatalogs() {
 }
 
 export async function quickCreatePaciente(input: { nombre: string; apellido: string; identidad: string; telefono?: string }) {
+  await requirePermission("crear_pacientes");
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 
@@ -39,6 +41,7 @@ export async function quickCreatePaciente(input: { nombre: string; apellido: str
 }
 
 export async function quickCreateCita(input: { pacienteId: string; medicoId: string; consultorioId: string; fechaHora: string; motivo?: string }) {
+  await requirePermission("crear_citas");
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 
@@ -60,6 +63,7 @@ export async function quickCreateCita(input: { pacienteId: string; medicoId: str
 }
 
 export async function quickCreateCotizacion(input: { pacienteId: string; total: number; observacion?: string }) {
+  await requirePermission("crear_cotizaciones");
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 

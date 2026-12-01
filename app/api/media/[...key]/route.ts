@@ -3,7 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { getTenantFileFromS3 } from "@/lib/s3";
 import { NextRequest, NextResponse } from "next/server";
 
+// Tipos que el navegador puede mostrar sin ejecutar código. SVG/HTML y el resto se descargan.
+const INLINE_SAFE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"]);
+
 function getTenantFolderFromKey(key: string) {
+  if (key.split("/").some((segment) => segment === ".." || segment === ".")) return null;
   const match = /^tenants\/([^/]+)\/(logos|landing|consultas|pacientes)\//.exec(key);
   return match ? { tenantFolder: match[1], folder: match[2] } : null;
 }
@@ -38,8 +42,15 @@ export async function GET(_request: NextRequest, { params }: { params: { key: st
   }
 
   const s3Response = await getTenantFileFromS3(key);
+  const contentType = (s3Response.headers.get("content-type") || "application/octet-stream").split(";")[0].trim().toLowerCase();
   const headers = new Headers();
-  headers.set("Content-Type", s3Response.headers.get("content-type") || "application/octet-stream");
+  headers.set("Content-Type", contentType);
   headers.set("Cache-Control", "private, max-age=300");
+  // El Content-Type lo define quien sube el archivo: nunca permitir que HTML/SVG/JS se ejecuten en nuestro origen.
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+  const fileName = key.split("/").pop() || "archivo";
+  const disposition = INLINE_SAFE_TYPES.has(contentType) ? "inline" : "attachment";
+  headers.set("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(fileName)}`);
   return new NextResponse(s3Response.body, { status: 200, headers });
 }

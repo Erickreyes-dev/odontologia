@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { deleteTenantFileFromS3 } from "@/lib/s3";
 import { prisma } from '@/lib/prisma';
 import { randomUUID } from 'crypto';
@@ -137,6 +138,7 @@ export async function getPacientesParaExportar({
   filters?: Partial<Record<"identidad" | "nombre" | "telefono" | "fechaNacimiento" | "correo" | "genero" | "activo", string>>;
 } = {}): Promise<PacienteConUltimaConsulta[]> {
   try {
+  await requirePermission("ver_pacientes");
     const where = await buildPacienteWhere(search, filters);
     const records = await prisma.paciente.findMany({
       where,
@@ -243,6 +245,7 @@ export async function getPacientesActivos(): Promise<Paciente[]> {
  */
 export async function deletePaciente(id: string): Promise<{ success: true } | { success: false; error: string }> {
     try {
+  await requirePermission("editar_pacientes");
         if (!id) {
             return { success: false, error: "ID del paciente es requerido" };
         }
@@ -298,6 +301,7 @@ export async function getPacienteById(id: string): Promise<Paciente | null> {
  */
 export async function createPaciente(data: Paciente): Promise<{ success: true; data: Paciente } | { success: false; error: string }> {
     try {
+  await requirePermission("crear_pacientes");
         // Validar datos con Zod
         const validatedData = PacienteSchema.parse({
             ...data,
@@ -362,6 +366,7 @@ export async function createPaciente(data: Paciente): Promise<{ success: true; d
  */
 export async function updatePaciente(id: string, data: Partial<Paciente>): Promise<{ success: true; data: Paciente } | { success: false; error: string }> {
     try {
+  await requirePermission("editar_pacientes");
         if (!id) {
             return { success: false, error: "ID del paciente es requerido" };
         }
@@ -446,6 +451,7 @@ export async function createConstanciaMedica({
     };
 }> {
     try {
+  await requirePermission("editar_pacientes", "crear_pacientes");
         const session = await getSession();
         if (!session?.TenantId) {
             return { success: false, error: 'No hay una sesión activa.' };
@@ -654,6 +660,7 @@ export async function updateConstanciaMedica({
     };
 }> {
     try {
+  await requirePermission("editar_pacientes");
         const motivoLimpio = motivo.trim();
         if (!motivoLimpio) {
             return { success: false, error: "El motivo es requerido." };
@@ -799,6 +806,7 @@ export async function getExpedienteClinicoByPaciente(pacienteId: string): Promis
 }
 
 export async function saveExpedienteClinicoPaciente(pacienteId: string, formData: FormData) {
+  await requirePermission("editar_pacientes");
     const paciente = await prisma.paciente.findFirst({
         where: await tenantWhere<Prisma.PacienteWhereInput>({ id: pacienteId }),
         select: { id: true },
@@ -835,6 +843,7 @@ export async function getArchivosPaciente(pacienteId: string) {
 
 export async function registrarArchivoPaciente(input: { ownerId: string; nombre: string; key: string; mimeType?: string; size?: number }) {
   try {
+  await requirePermission("editar_pacientes", "crear_pacientes");
     const { tenantId } = await getTenantContext();
     const paciente = await prisma.paciente.findFirst({ where: await tenantWhere<Prisma.PacienteWhereInput>({ id: input.ownerId }), select: { id: true } });
     if (!paciente) return { success: false as const, error: "Paciente no encontrado" };
@@ -848,6 +857,7 @@ export async function registrarArchivoPaciente(input: { ownerId: string; nombre:
 
 export async function eliminarArchivoPaciente(id: string) {
   try {
+  await requirePermission("editar_pacientes");
     const archivo = await prisma.pacienteArchivo.findFirst({ where: await tenantWhere<Prisma.PacienteArchivoWhereInput>({ id }) });
     if (!archivo) return { success: false as const, error: "Archivo no encontrado" };
     await deleteTenantFileFromS3(archivo.key);
@@ -873,6 +883,7 @@ export async function getCatalogosPaciente() {
 }
 
 export async function createCatalogoConocioClinica(nombre: string) {
+  await requirePermission("crear_pacientes", "editar_pacientes");
     const value = nombre.trim();
     if (!value) return { ok: false, message: "Debe escribir una opción." };
     await prisma.catalogoConocioClinica.create({ data: await withTenantData({ id: randomUUID(), nombre: value, activo: true }) });
@@ -882,6 +893,7 @@ export async function createCatalogoConocioClinica(nombre: string) {
 }
 
 export async function createCatalogoDecisionPaciente(nombre: string) {
+  await requirePermission("crear_pacientes", "editar_pacientes");
     const value = nombre.trim();
     if (!value) return { ok: false, message: "Debe escribir una opción." };
     await prisma.catalogoDecisionPaciente.create({ data: await withTenantData({ id: randomUUID(), nombre: value, activo: true }) });

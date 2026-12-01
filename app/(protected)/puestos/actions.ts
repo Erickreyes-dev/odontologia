@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from '@/lib/prisma';
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
@@ -49,6 +50,7 @@ export async function getPuestosActivas(): Promise<Puesto[]> {
  */
 export async function deletePuesto(id: string): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_puestos");
     if (!id) {
       return { success: false, error: "ID del puesto es requerido" };
     }
@@ -94,6 +96,7 @@ export async function getPuestoById(id: string): Promise<Puesto | null> {
  */
 export async function createPuesto(data: Puesto): Promise<{ success: true; data: Puesto } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_puestos");
     // Validar datos con Zod
     const validatedData = PuestoSchema.parse({
       ...data,
@@ -135,6 +138,7 @@ export async function createPuesto(data: Puesto): Promise<{ success: true; data:
  */
 export async function updatePuesto(id: string, data: Partial<Puesto>): Promise<{ success: true; data: Puesto } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_puestos");
     if (!id) {
       return { success: false, error: "ID del puesto es requerido" };
     }

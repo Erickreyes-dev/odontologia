@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { Servicio } from "./schema";
@@ -69,6 +70,7 @@ export async function getServicioById(id: string): Promise<Servicio | null> {
 
 // Crear un servicio
 export async function postServicio(data: Servicio) {
+  await requirePermission("crear_servicios");
     const servicio = await prisma.servicio.create({
         data: await withTenantData({
             id: randomUUID(),
@@ -97,6 +99,7 @@ export async function postServicio(data: Servicio) {
 
 // Actualizar un servicio
 export async function putServicio(data: Servicio) {
+  await requirePermission("editar_servicios");
     const existing = await prisma.servicio.findFirst({ where: await tenantWhere<Prisma.ServicioWhereInput>({ id: data.id! }) });
     if (!existing) throw new Error("Servicio no encontrado en la clínica");
 

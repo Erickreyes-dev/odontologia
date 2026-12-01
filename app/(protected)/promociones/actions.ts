@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { Prisma } from "@/lib/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { tenantWhere, withTenantData } from "@/lib/tenant-query";
@@ -92,6 +93,7 @@ export async function getPromocionById(id: string): Promise<Promocion | null> {
 
 export async function createPromocion(data: Promocion) {
   try {
+  await requirePermission("crear_promociones");
     const parsed = PromocionSchema.parse({ ...data, activo: data.activo ?? true });
     const precioReferencial = await calcularPrecioReferencial(parsed.servicios);
 
@@ -126,6 +128,7 @@ export async function createPromocion(data: Promocion) {
 
 export async function updatePromocion(id: string, data: Promocion) {
   try {
+  await requirePermission("editar_promociones");
     const parsed = PromocionSchema.parse(data);
     const precioReferencial = await calcularPrecioReferencial(parsed.servicios);
 

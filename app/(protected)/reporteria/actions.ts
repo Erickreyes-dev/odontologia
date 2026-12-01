@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { Prisma } from "@/lib/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { tenantWhere } from "@/lib/tenant-query";
@@ -20,6 +21,7 @@ export type AuditLogListItem = {
 };
 
 export async function getAuditLogs(filters?: { accion?: string; entidad?: string; entidadId?: string; usuario?: string; ip?: string; texto?: string; desde?: Date; hasta?: Date }): Promise<AuditLogListItem[]> {
+  await requirePermission("ver_reporteria");
   const where: Prisma.AuditLogWhereInput = {};
   if (filters?.accion) where.accion = filters.accion;
   if (filters?.entidad) where.entidad = { contains: filters.entidad };

@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -167,6 +168,7 @@ export async function createPlanTratamiento(
   options?: { sendEmailToPaciente?: boolean }
 ): Promise<{ success: true; data: PlanTratamiento } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_planes_tratamiento");
     const validatedData = PlanTratamientoSchema.parse(data);
     const planId = randomUUID();
     const { tenantId } = await getTenantContext();
@@ -259,6 +261,7 @@ export async function updatePlanTratamiento(
   data: Partial<PlanTratamiento>
 ): Promise<{ success: true; data: PlanTratamiento } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_planes_tratamiento");
     if (!id) return { success: false, error: "ID del plan es requerido" };
     const { tenantId } = await getTenantContext();
 
@@ -327,6 +330,7 @@ export async function updatePlanTratamiento(
  */
 export async function deletePlanTratamiento(id: string): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_planes_tratamiento");
     if (!id) return { success: false, error: "ID del plan es requerido" };
     const deleted = await prisma.planTratamiento.deleteMany({ where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ id }) });
     if (deleted.count === 0) return { success: false, error: "Plan no válido para este tenant" };
@@ -343,6 +347,7 @@ export async function deletePlanTratamiento(id: string): Promise<{ success: true
  */
 export async function updateEstadoPlan(id: string, estado: PlanEstado): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_planes_tratamiento");
     const updated = await prisma.planTratamiento.updateMany({
       where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ id }),
       data: { estado, fechaFin: estado === "COMPLETADO" || estado === "CANCELADO" ? new Date() : null },
@@ -365,6 +370,7 @@ export async function sendPlanTratamientoEmail(
   id: string
 ): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("ver_planes_tratamiento");
     if (!id) return { success: false, error: "ID del plan es requerido" };
 
     const plan = await prisma.planTratamiento.findFirst({
@@ -415,6 +421,7 @@ export async function updateSeguimiento(
   data: { estado?: SeguimientoEstado; fechaRealizada?: Date | null; nota?: string | null; citaId?: string | null }
 ): Promise<{ success: true } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_planes_tratamiento", "editar_citas");
     const seguimiento = await prisma.seguimiento.findFirst({
       where: await tenantWhere<Prisma.SeguimientoWhereInput>({ id }),
       include: { etapa: { include: { plan: true } } },

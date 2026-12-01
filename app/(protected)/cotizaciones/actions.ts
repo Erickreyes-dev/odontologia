@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -152,6 +153,7 @@ export async function createCotizacion(
   options?: { sendEmailToPaciente?: boolean }
 ): Promise<{ success: true; data: Cotizacion } | { success: false; error: string }> {
   try {
+  await requirePermission("crear_cotizaciones");
     const validatedData = CotizacionSchema.parse(data);
     const id = randomUUID();
     const { tenantId } = await getTenantContext();
@@ -259,6 +261,7 @@ export async function updateCotizacion(
   data: Partial<Cotizacion>
 ): Promise<{ success: true; data: Cotizacion } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_cotizaciones");
     if (!id) {
       return { success: false, error: "ID de la cotización es requerido" };
     }
@@ -355,6 +358,7 @@ export async function deleteCotizacion(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_cotizaciones");
     if (!id) {
       return { success: false, error: "ID de la cotización es requerido" };
     }
@@ -386,6 +390,7 @@ export async function updateEstadoCotizacion(
   estado: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("editar_cotizaciones");
     const existing = await prisma.cotizacion.findFirst({ where: await tenantWhere<Prisma.CotizacionWhereInput>({ id }) });
     if (!existing) return { success: false, error: "Cotización no encontrada en la clínica" };
 
@@ -414,6 +419,7 @@ export async function sendCotizacionEmail(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("ver_cotizaciones");
     if (!id) return { success: false, error: "ID de la cotización es requerido" };
 
     const cotizacion = await prisma.cotizacion.findFirst({
@@ -464,6 +470,7 @@ export async function sendCotizacionWhatsapp(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
+  await requirePermission("ver_cotizaciones");
     if (!id) return { success: false, error: "ID de la cotización es requerido" };
 
     const cotizacion = await prisma.cotizacion.findFirst({

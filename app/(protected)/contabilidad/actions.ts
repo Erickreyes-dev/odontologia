@@ -1,5 +1,6 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
@@ -15,6 +16,7 @@ const endOfMonth = (year: number, month: number) => new Date(year, month, 0, 23,
 const n = (value: unknown) => Number(value ?? 0);
 
 export async function bootstrapAccountingCatalogs() {
+  await requirePermission("ver_contabilidad");
   const { tenantId } = await getTenantContext();
   await ensureAccountingCatalogs(tenantId);
   revalidatePath("/contabilidad");
@@ -77,6 +79,7 @@ export async function getIngresos() {
 }
 
 export async function syncIngresosFromPagos() {
+  await requirePermission("ver_ingresos", "crear_ingresos");
   await prisma.$transaction(async (tx) => {
     const ingresosRevertidos = await tx.ingreso.findMany({
       where: await tenantWhere<Prisma.IngresoWhereInput>({ pago: { estado: "REVERTIDO" } }),
@@ -110,6 +113,7 @@ export async function syncIngresosFromPagos() {
 }
 
 export async function createIngresoManual(input: unknown) {
+  await requirePermission("crear_ingresos");
   const parsed = IngresoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const data = parsed.data;
@@ -120,6 +124,7 @@ export async function createIngresoManual(input: unknown) {
 }
 
 export async function updateIngreso(id: string, input: unknown) {
+  await requirePermission("editar_ingresos");
   const data = IngresoSchema.parse(input);
   const existing = await prisma.ingreso.findFirst({ where: await tenantWhere<Prisma.IngresoWhereInput>({ id }) });
   if (!existing) throw new Error("Ingreso no encontrado");
@@ -131,6 +136,7 @@ export async function updateIngreso(id: string, input: unknown) {
 }
 
 export async function deleteIngreso(id: string) {
+  await requirePermission("editar_ingresos");
   const existing = await prisma.ingreso.findFirst({ where: await tenantWhere<Prisma.IngresoWhereInput>({ id }) });
   if (!existing) return { ok: false, message: "Ingreso no encontrado" };
   const canDeleteRevertedPayment = existing.origen === "PAGO" && existing.pagoId
@@ -152,6 +158,7 @@ export async function deleteIngreso(id: string) {
 }
 
 export async function createTipoIngreso(input: unknown) {
+  await requirePermission("editar_catalogos_contables");
   const parsed = TipoIngresoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const data = parsed.data;
@@ -206,6 +213,7 @@ export async function getHonorarios() {
 }
 
 export async function updateHonorario(id: string, input: unknown) {
+  await requirePermission("editar_honorarios");
   const data = HonorarioUpdateSchema.parse(input);
   const h = await prisma.honorarioMedico.findFirst({ where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ id }) });
   if (!h) throw new Error("Honorario no encontrado");
@@ -216,6 +224,7 @@ export async function updateHonorario(id: string, input: unknown) {
 }
 
 export async function updateHonorarioEstado(input: unknown) {
+  await requirePermission("liquidar_honorarios");
   const parsed = HonorarioEstadoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const data = parsed.data;
@@ -268,6 +277,7 @@ async function validateLaboratorioConsulta(tx: Prisma.TransactionClient, data: {
 }
 
 export async function createEgreso(input: unknown) {
+  await requirePermission("crear_egresos");
   const parsed = EgresoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const data = parsed.data;
@@ -312,6 +322,7 @@ export async function createEgreso(input: unknown) {
 }
 
 export async function updateEgreso(id: string, input: unknown) {
+  await requirePermission("editar_egresos");
   const parsed = EgresoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const existing = await prisma.egreso.findFirst({ where: await tenantWhere<Prisma.EgresoWhereInput>({ id }) });
@@ -331,6 +342,7 @@ export async function updateEgreso(id: string, input: unknown) {
 }
 
 export async function deleteEgreso(id: string) {
+  await requirePermission("editar_egresos");
   const existing = await prisma.egreso.findFirst({ where: await tenantWhere<Prisma.EgresoWhereInput>({ id }) });
   if (!existing) return { ok: false, message: "Egreso no encontrado" };
   if (existing.esAutomatico) return { ok: false, message: "Los egresos automáticos se quitan desde su origen." };
@@ -345,6 +357,7 @@ export async function deleteEgreso(id: string) {
 }
 
 export async function createTipoEgreso(input: unknown) {
+  await requirePermission("editar_catalogos_contables");
   const parsed = TipoEgresoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const data = parsed.data;
@@ -355,6 +368,7 @@ export async function createTipoEgreso(input: unknown) {
 }
 
 export async function createDescripcionEgreso(input: unknown) {
+  await requirePermission("editar_catalogos_contables", "crear_egresos");
   const parsed = DescripcionEgresoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const data = parsed.data;
@@ -369,9 +383,17 @@ export async function getEquiposInstrumentos() {
 }
 
 export async function upsertEquipoInstrumento(input: unknown) {
+  await requirePermission("editar_equipos_instrumentos");
   const data = EquipoInstrumentoSchema.parse(input);
   if (data.id) {
-    await prisma.equipoInstrumento.update({ where: { id: data.id }, data });
+    const existing = await prisma.equipoInstrumento.findFirst({
+      where: await tenantWhere<Prisma.EquipoInstrumentoWhereInput>({ id: data.id }),
+      select: { id: true },
+    });
+    if (!existing) throw new Error("Equipo o instrumento no encontrado");
+    const { id: _id, ...changes } = data;
+    void _id;
+    await prisma.equipoInstrumento.update({ where: { id: existing.id }, data: changes });
   } else {
     await prisma.equipoInstrumento.create({ data: await withTenantData({ id: randomUUID(), ...data, activo: data.activo ?? true }) });
   }
@@ -379,6 +401,7 @@ export async function upsertEquipoInstrumento(input: unknown) {
 }
 
 export async function updateEstadoResultadosImpuesto(input: unknown) {
+  await requirePermission("editar_catalogos_contables", "editar_tenant");
   const parsed = EstadoResultadosImpuestoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const { tenantId } = await getTenantContext();
