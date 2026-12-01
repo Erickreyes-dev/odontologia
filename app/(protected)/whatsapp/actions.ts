@@ -19,6 +19,7 @@ import {
 import { decryptSecret, encryptSecret } from "@/lib/whatsapp-crypto";
 import { sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 
 async function assertCanEditWhatsapp() {
   const permisos = await getSessionPermisos();
@@ -28,15 +29,34 @@ async function assertCanEditWhatsapp() {
 }
 
 /** Solo se acepta como redirect_uri una URL https de nuestro dominio (o localhost en desarrollo). */
+function normalizeDomain(value: string | null | undefined) {
+  return (value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .split("/")[0]
+    .split(":")[0]
+    .replace(/^\./, "")
+    .replace(/^www\./, "");
+}
+
+/**
+ * Solo se acepta como redirect_uri una URL de nuestro propio sitio: el host de la petición actual
+ * (la página que abrió el diálogo de Meta) o el dominio raíz configurado.
+ */
 function sanitizeSignupPageUrl(value: unknown) {
   if (typeof value !== "string" || !value) return null;
   try {
     const url = new URL(value);
-    const hostname = url.hostname.toLowerCase();
-    const rootDomain = (process.env.ROOT_DOMAIN || "").replace(/^\./, "").toLowerCase();
+    const hostname = normalizeDomain(url.hostname);
+    const requestHost = normalizeDomain(headers().get("x-forwarded-host") || headers().get("host"));
+    const allowed = [requestHost, normalizeDomain(process.env.ROOT_DOMAIN), normalizeDomain(process.env.NEXT_PUBLIC_APP_URL)].filter(Boolean);
     const isLocal = hostname === "localhost" || hostname.endsWith(".localhost");
-    const isOwnDomain = Boolean(rootDomain) && (hostname === rootDomain || hostname.endsWith(`.${rootDomain}`));
-    if (!isLocal && (url.protocol !== "https:" || !isOwnDomain)) return null;
+    const isOwnDomain = allowed.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
+    if (!isLocal && (url.protocol !== "https:" || !isOwnDomain)) {
+      console.warn("Embedded Signup: pageUrl descartada", { pageUrl: value, allowed });
+      return null;
+    }
     return `${url.origin}${url.pathname}`;
   } catch {
     return null;
