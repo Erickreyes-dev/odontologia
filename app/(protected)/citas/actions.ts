@@ -564,7 +564,7 @@ export async function updateCita(
  */
 export async function deleteCita(
   id: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) {
       return { success: false, error: "ID de la cita es requerido" };
@@ -592,7 +592,7 @@ export async function deleteCita(
 export async function cambiarEstadoCita(
   id: string,
   estado: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) {
       return { success: false, error: "ID de la cita es requerido" };
@@ -623,7 +623,7 @@ export async function cambiarEstadoCita(
  */
 export async function sendCitaEmail(
   id: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) return { success: false, error: "ID de la cita es requerido" };
 
@@ -674,7 +674,7 @@ export async function sendCitaEmail(
  */
 export async function sendCitaWhatsapp(
   id: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) return { success: false, error: "ID de la cita es requerido" };
 
@@ -695,8 +695,8 @@ export async function sendCitaWhatsapp(
 
     const result = await sendTenantWhatsappTextMessage({
       to: cita.paciente.telefono,
+      recipientName: `${cita.paciente.nombre} ${cita.paciente.apellido}`,
       body: [
-        `Hola ${cita.paciente.nombre} ${cita.paciente.apellido}.`,
         "Te compartimos la información de tu cita:",
         `Fecha y hora: ${fecha}`,
         `Doctor(a): ${doctorName}`,

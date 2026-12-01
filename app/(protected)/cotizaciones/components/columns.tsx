@@ -170,7 +170,7 @@ function ActionsCell({ cotizacion }: { cotizacion: Cotizacion }) {
     const result = await sendCotizacionWhatsapp(cotizacion.id);
     if (result.success) {
       toast.success("Cotización enviada", {
-        description: "La cotización fue enviada por WhatsApp al paciente.",
+        description: result.warning || "La cotización fue enviada por WhatsApp al paciente.",
       });
       return;
     }

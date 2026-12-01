@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +42,10 @@ type WhatsappConnectionView = {
   messagingLimit: string | null;
   status: string;
   connectedAt: string;
+  webhookSubscribed: boolean;
+  phoneRegistered: boolean;
+  templateStatus: string | null;
+  setupError: string | null;
 };
 
 type Props = {
@@ -54,7 +58,6 @@ type Props = {
 export function WhatsappSettingsClient({ appId, configId, graphVersion, connection }: Props) {
   const [isPending, startTransition] = useTransition();
   const [sdkReady, setSdkReady] = useState(false);
-  const [signupPayload, setSignupPayload] = useState<Record<string, unknown> | null>(null);
   const [testPhone, setTestPhone] = useState("");
   const [testMessage, setTestMessage] = useState("Mensaje de prueba desde MedisoftCore.");
 
@@ -79,30 +82,82 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
     document.body.appendChild(script);
   }, [appId, graphVersion, isConfigured]);
 
+  // Se usan refs (no estado) porque el callback de FB.login y el evento postMessage llegan en
+  // momentos distintos y el callback quedaría con un valor viejo del estado.
+  const sessionInfoRef = useRef<Record<string, unknown> | null>(null);
+  const codeRef = useRef<string | null>(null);
+  const submittedRef = useRef(false);
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const submitSignup = useCallback(() => {
+    const code = codeRef.current;
+    if (!code || submittedRef.current) return;
+    submittedRef.current = true;
+    if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
+
+    const payload = { ...(sessionInfoRef.current ?? {}), code };
+    startTransition(async () => {
+      const result = await completeWhatsappEmbeddedSignup(payload);
+      if (!result.ok) {
+        toast.error("No se pudo conectar WhatsApp", { description: result.error });
+        return;
+      }
+      if (result.warnings.length) {
+        toast.warning("WhatsApp conectado con advertencias", { description: result.warnings.join(" · ") });
+      } else {
+        toast.success("WhatsApp conectado correctamente.");
+      }
+    });
+  }, []);
+
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (!event.origin.endsWith("facebook.com")) return;
-      if (typeof event.data !== "string") return;
-
+      let hostname = "";
       try {
-        const payload = JSON.parse(event.data) as { type?: string; event?: string; data?: Record<string, unknown> };
-        if (payload.type === "WA_EMBEDDED_SIGNUP") {
-          setSignupPayload(payload.data ?? payload);
-        }
+        hostname = new URL(event.origin).hostname;
       } catch {
         return;
+      }
+      if (hostname !== "facebook.com" && !hostname.endsWith(".facebook.com")) return;
+      if (typeof event.data !== "string") return;
+
+      let payload: { type?: string; event?: string; data?: Record<string, unknown> };
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (payload.type !== "WA_EMBEDDED_SIGNUP") return;
+
+      const eventName = payload.event ?? "";
+      if (eventName.startsWith("FINISH")) {
+        sessionInfoRef.current = payload.data ?? null;
+        submitSignup();
+      } else if (eventName === "CANCEL") {
+        const step = typeof payload.data?.current_step === "string" ? ` (paso: ${payload.data.current_step})` : "";
+        toast.info(`Se canceló la conexión con Meta${step}. No se guardó ninguna conexión.`);
+      } else if (eventName === "ERROR") {
+        const message = typeof payload.data?.error_message === "string" ? payload.data.error_message : undefined;
+        toast.error("Meta reportó un error en el registro", { description: message });
       }
     };
 
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, []);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
+    };
+  }, [submitSignup]);
 
   const connect = () => {
     if (!window.FB) {
       toast.error("El SDK de Meta aún no está listo.");
       return;
     }
+
+    sessionInfoRef.current = null;
+    codeRef.current = null;
+    submittedRef.current = false;
 
     window.FB.login(
       (response) => {
@@ -111,15 +166,13 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
           return;
         }
 
-        const payload = { ...(signupPayload ?? {}), code: response.authResponse.code };
-        startTransition(async () => {
-          const result = await completeWhatsappEmbeddedSignup(payload);
-          if (result.ok) {
-            toast.success("WhatsApp conectado correctamente.");
-          } else {
-            toast.error("No se pudo conectar WhatsApp", { description: result.error });
-          }
-        });
+        codeRef.current = response.authResponse.code;
+        if (sessionInfoRef.current) {
+          submitSignup();
+          return;
+        }
+        // Si el evento FINISH no llega, el servidor resuelve la WABA/número con el token del cliente.
+        fallbackTimerRef.current = setTimeout(submitSignup, 5000);
       },
       {
         config_id: configId,
@@ -134,6 +187,7 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
     startTransition(async () => {
       const result = await disconnectWhatsappConnection();
       if (result.ok) toast.success("Conexión de WhatsApp desactivada.");
+      else toast.error("No se pudo desconectar WhatsApp", { description: result.error });
     });
   };
 
@@ -141,7 +195,8 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
     startTransition(async () => {
       const result = await sendWhatsappTestMessage({ to: testPhone, message: testMessage });
       if (result.success) {
-        toast.success("Mensaje de prueba enviado por WhatsApp.");
+        if (result.warning) toast.warning("Mensaje enviado con advertencia", { description: result.warning });
+        else toast.success("Mensaje de prueba enviado por WhatsApp.");
         return;
       }
       toast.error("No se pudo enviar el WhatsApp", { description: result.error });
@@ -202,6 +257,16 @@ export function WhatsappSettingsClient({ appId, configId, graphVersion, connecti
               <Info label="Business ID" value={connection.businessAccountId} />
               <Info label="Calidad" value={connection.qualityRating} />
               <Info label="Límite" value={connection.messagingLimit} />
+              <Info label="Webhooks" value={connection.webhookSubscribed ? "Suscritos" : "Pendiente"} />
+              <Info label="Número registrado en Cloud API" value={connection.phoneRegistered ? "Sí" : "Pendiente"} />
+              <Info label="Plantilla de notificaciones" value={connection.templateStatus ?? "Pendiente"} />
+              {connection.setupError ? (
+                <Alert variant="destructive">
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertTitle>Pasos pendientes en Meta</AlertTitle>
+                  <AlertDescription className="whitespace-pre-line">{connection.setupError}</AlertDescription>
+                </Alert>
+              ) : null}
             </>
           ) : (
             <p className="text-muted-foreground">Aún no hay una cuenta de WhatsApp conectada para esta clínica.</p>

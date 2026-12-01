@@ -156,7 +156,7 @@ function ActionsCell({
     const result = await sendPagoWhatsapp(pago.id);
     if (result.success) {
       toast.success("Pago enviado", {
-        description: "El comprobante de pago fue enviado por WhatsApp al paciente.",
+        description: result.warning || "El comprobante de pago fue enviado por WhatsApp al paciente.",
       });
       return;
     }

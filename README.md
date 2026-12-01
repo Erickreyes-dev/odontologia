@@ -97,7 +97,15 @@ npx prisma generate
 
 El repositorio ya incluye una pantalla de tenant en `/whatsapp` para que cada clínica conecte su propio negocio/número de WhatsApp mediante Embedded Signup de Meta. La conexión queda guardada en `WhatsappConnection` con `businessAccountId`, `wabaId` y `phoneNumberId`; no se crea ni se usa un WABA del dueño del sistema para enviar mensajes de los tenants.
 
-No se requiere una migración adicional para webhooks: la migración existente `20260706120000_whatsapp_embedded_signup` ya creó la tabla necesaria para guardar la conexión del tenant. El webhook agregado en `/api/meta/whatsapp/webhook` solo valida que Meta pueda llamar a la plataforma y confirma la recepción de eventos; cuando se necesite historial de mensajes o auditoría persistente, se puede agregar una tabla específica en otra iteración.
+Al completar el signup, el backend:
+
+1. Exige el `code` de Meta y lo intercambia por el **token de integración de negocio del tenant**, que se guarda cifrado (AES-256-GCM) en `WhatsappConnection.accessToken`.
+2. Valida con ese token que la WABA y el número pertenecen al negocio que autorizó (no confía en los IDs enviados por el navegador) e impide que un mismo número quede activo en dos clínicas.
+3. Suscribe la app a los webhooks de la WABA (`POST /{waba_id}/subscribed_apps`).
+4. Registra el número en Cloud API (`POST /{phone_number_id}/register`) con un PIN de verificación en dos pasos generado y guardado cifrado.
+5. Crea la plantilla de utilidad `medisoft_notificacion_paciente` (es) usada para notificaciones fuera de la ventana de 24 h.
+
+Los envíos (citas, pagos, cotizaciones) usan texto libre si el paciente escribió en las últimas 24 h y la plantilla aprobada en caso contrario. El webhook guarda mensajes entrantes y estados de entrega en `WhatsappMessage` y actualiza el estado de la plantilla. Si alguno de los pasos 3–5 falla, la conexión se guarda igual y la pantalla `/whatsapp` muestra los pasos pendientes.
 
 ### Variables de entorno del dueño del sistema
 
@@ -110,7 +118,8 @@ NEXT_PUBLIC_META_GRAPH_VERSION=v21.0
 META_GRAPH_VERSION=v21.0
 META_APP_ID=tu_app_id
 META_APP_SECRET=tu_app_secret
-META_SYSTEM_USER_ACCESS_TOKEN=token_de_system_user_para_embedded_signup_y_consulta_graph
+META_SYSTEM_USER_ACCESS_TOKEN=opcional_token_de_respaldo_para_conexiones_antiguas
+WHATSAPP_TOKEN_ENCRYPTION_KEY=clave_aleatoria_larga_para_cifrar_tokens_de_tenants
 META_WEBHOOK_VERIFY_TOKEN=un_token_largo_generado_por_ti
 ```
 
@@ -122,7 +131,7 @@ META_WEBHOOK_VERIFY_TOKEN=un_token_largo_generado_por_ti
 - Términos y condiciones: `https://medisoftcore.com/terminos-y-condiciones`
 - Política de privacidad: `https://medisoftcore.com/politicas-de-privacidad`
 - Webhook callback URL principal: `https://medisoftcore.com/api/meta/whatsapp/webhook`
-- Webhook callback URL alternativa: `https://medisoftcore.com/api/webhooks/meta/whatsapp`
+- Webhook callback URL alternativa (alias, mismo handler): `https://medisoftcore.com/api/webhooks/meta/whatsapp`
 - Verify token del webhook: el valor de `META_WEBHOOK_VERIFY_TOKEN`
 
 ### Paso a paso en Meta for Developers
@@ -133,7 +142,7 @@ META_WEBHOOK_VERIFY_TOKEN=un_token_largo_generado_por_ti
 4. En **WhatsApp > Configuration / Embedded Signup** crea una configuración para Embedded Signup y copia su **Configuration ID** a `NEXT_PUBLIC_META_WHATSAPP_CONFIG_ID`.
 5. En la configuración de Embedded Signup habilita que el cliente seleccione o cree su propio Meta Business, WABA y número; esa es la parte que hace que cada tenant conecte su API/número, no el WABA del dueño del sistema.
 6. Configura los permisos requeridos por Meta para el flujo: `whatsapp_business_management` y `whatsapp_business_messaging`.
-7. En **Webhooks** selecciona el objeto **WhatsApp Business Account**, registra la Callback URL principal (`https://medisoftcore.com/api/meta/whatsapp/webhook`) y el Verify Token, y suscribe al menos `messages`. Agrega también campos de calidad/plantillas si los vas a usar.
+7. En **Webhooks** selecciona el objeto **WhatsApp Business Account**, registra la Callback URL principal (`https://medisoftcore.com/api/meta/whatsapp/webhook`) y el Verify Token, y suscribe `messages` y `message_template_status_update`.
 8. Cambia la app a **Live Mode** y completa **App Review** para los permisos si Meta lo solicita antes de permitir negocios externos reales.
 
 ### Paso a paso en Meta Business Suite / Business Settings

@@ -93,6 +93,7 @@ model Tenant {
   solicitudesCitaPublica SolicitudCitaPublica[]
   tenantInvoices         TenantInvoice[]
   whatsappConnections    WhatsappConnection[]
+  whatsappMessages       WhatsappMessage[]
   auditLogs              AuditLog[]
   paquete                Paquete?                    @relation(fields: [paqueteId], references: [id])
 
@@ -166,16 +167,49 @@ model WhatsappConnection {
   status            String    @default("connected") @db.VarChar(30)
   rawSignupPayload  Json?
   rawPhonePayload   Json?
+  // Token de la integración de negocio del tenant (cifrado con lib/whatsapp-crypto.ts)
+  accessToken         String?   @db.Text
+  // PIN de verificación en dos pasos usado al registrar el número (cifrado)
+  registrationPin     String?   @db.VarChar(255)
+  webhookSubscribedAt DateTime?
+  phoneRegisteredAt   DateTime?
+  setupError          String?   @db.Text
+  templateName        String?   @db.VarChar(100)
+  templateLanguage    String?   @db.VarChar(10)
+  templateStatus      String?   @db.VarChar(30)
   connectedAt       DateTime  @default(now())
   disconnectedAt    DateTime?
   createAt          DateTime  @default(now())
   updateAt          DateTime  @updatedAt
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  messages WhatsappMessage[]
 
   @@unique([tenantId, phoneNumberId])
   @@index([tenantId, status])
   @@index([wabaId])
+  @@index([phoneNumberId, status])
+}
+
+model WhatsappMessage {
+  id            String   @id @default(uuid()) @db.VarChar(36)
+  tenantId      String   @db.VarChar(36)
+  connectionId  String   @db.VarChar(36)
+  direction     String   @db.VarChar(10)
+  metaMessageId String?  @unique @db.VarChar(191)
+  phone         String   @db.VarChar(30)
+  messageType   String   @db.VarChar(30)
+  status        String   @db.VarChar(30)
+  errorCode     String?  @db.VarChar(20)
+  errorMessage  String?  @db.Text
+  createAt      DateTime @default(now())
+  updateAt      DateTime @updatedAt
+
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection WhatsappConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, phone, direction, createAt])
+  @@index([tenantId, createAt])
 }
 
 model Permiso {

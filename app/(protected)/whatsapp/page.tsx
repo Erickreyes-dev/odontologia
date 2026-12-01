@@ -35,6 +35,10 @@ export default async function WhatsappPage() {
           messagingLimit: connection.messagingLimit,
           status: connection.status,
           connectedAt: connection.connectedAt.toISOString(),
+          webhookSubscribed: Boolean(connection.webhookSubscribedAt),
+          phoneRegistered: Boolean(connection.phoneRegisteredAt),
+          templateStatus: connection.templateStatus,
+          setupError: connection.setupError,
         } : null}
       />
     </div>

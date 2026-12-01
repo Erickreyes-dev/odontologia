@@ -353,7 +353,7 @@ export async function updateCotizacion(
  */
 export async function deleteCotizacion(
   id: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) {
       return { success: false, error: "ID de la cotización es requerido" };
@@ -384,7 +384,7 @@ export async function deleteCotizacion(
 export async function updateEstadoCotizacion(
   id: string,
   estado: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     const existing = await prisma.cotizacion.findFirst({ where: await tenantWhere<Prisma.CotizacionWhereInput>({ id }) });
     if (!existing) return { success: false, error: "Cotización no encontrada en la clínica" };
@@ -412,7 +412,7 @@ export async function updateEstadoCotizacion(
  */
 export async function sendCotizacionEmail(
   id: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) return { success: false, error: "ID de la cotización es requerido" };
 
@@ -462,7 +462,7 @@ export async function sendCotizacionEmail(
  */
 export async function sendCotizacionWhatsapp(
   id: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) return { success: false, error: "ID de la cotización es requerido" };
 
@@ -489,8 +489,8 @@ export async function sendCotizacionWhatsapp(
 
     return sendTenantWhatsappTextMessage({
       to: cotizacion.paciente.telefono,
+      recipientName: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
       body: [
-        `Hola ${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}.`,
         "Te compartimos tu cotización dental:",
         `Fecha: ${formatWhatsappDate(new Date(cotizacion.fecha))}`,
         `Estado: ${cotizacion.estado}`,

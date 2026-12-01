@@ -993,7 +993,7 @@ export async function getFinanciamientosPorPaciente( pacienteId: string): Promis
  */
 export async function updatePagoFecha(
   input: { pagoId: string; fechaPago: Date }
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     const permisos = await getSessionPermisos();
     if (!permisos?.includes("editar_pago")) {
@@ -1037,7 +1037,7 @@ export async function updatePagoFecha(
  */
 export async function revertPago(
   pagoId: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     const pago = await prisma.pago.findFirst({
       where: await tenantWhere<Prisma.PagoWhereInput>({ id: pagoId }),
@@ -1099,7 +1099,7 @@ export async function revertPago(
  */
 export async function sendPagoEmail(
   id: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) return { success: false, error: "ID del pago es requerido" };
 
@@ -1153,7 +1153,7 @@ export async function sendPagoEmail(
  */
 export async function sendPagoWhatsapp(
   id: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
     if (!id) return { success: false, error: "ID del pago es requerido" };
 
@@ -1177,8 +1177,8 @@ export async function sendPagoWhatsapp(
 
     return sendTenantWhatsappTextMessage({
       to: paciente.telefono,
+      recipientName: `${paciente.nombre} ${paciente.apellido}`,
       body: [
-        `Hola ${paciente.nombre} ${paciente.apellido}.`,
         "Te confirmamos el registro de tu pago:",
         `Fecha: ${formatWhatsappDate(new Date(pago.fechaPago))}`,
         `Monto: ${formatWhatsappMoney(Number(pago.monto))}`,

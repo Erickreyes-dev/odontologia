@@ -233,7 +233,7 @@ function ActionsCell({ cita }: { cita: Cita }) {
     const result = await sendCitaWhatsapp(cita.id);
     if (result.success) {
       toast.success("Cita enviada", {
-        description: "La información de la cita fue enviada por WhatsApp al paciente.",
+        description: result.warning || "La información de la cita fue enviada por WhatsApp al paciente.",
       });
       return;
     }

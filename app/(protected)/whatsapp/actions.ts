@@ -1,16 +1,23 @@
 "use server";
 
+import { randomInt } from "crypto";
 import { getSessionPermisos } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { getTenantContext } from "@/lib/tenant";
 import { Prisma } from "@/lib/generated/prisma";
 import {
   EmbeddedSignupPayload,
+  ensureNotificationTemplate,
   exchangeEmbeddedSignupCode,
-  fetchMetaPhoneNumber,
+  fetchGrantedWabaIds,
+  fetchWabaPhoneNumbers,
   normalizeEmbeddedSignupPayload,
-  sendWhatsappTextMessage,
+  registerPhoneNumber,
+  subscribeAppToWaba,
+  unsubscribeAppFromWaba,
 } from "@/lib/meta-whatsapp";
+import { decryptSecret, encryptSecret } from "@/lib/whatsapp-crypto";
+import { sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 import { revalidatePath } from "next/cache";
 
 async function assertCanEditWhatsapp() {
@@ -18,6 +25,10 @@ async function assertCanEditWhatsapp() {
   if (!permisos?.includes("editar_tenant")) {
     throw new Error("No tienes permiso para configurar WhatsApp.");
   }
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
 }
 
 export async function getWhatsappConnection() {
@@ -28,89 +39,170 @@ export async function getWhatsappConnection() {
   });
 }
 
-export async function completeWhatsappEmbeddedSignup(payload: EmbeddedSignupPayload) {
+export async function completeWhatsappEmbeddedSignup(
+  payload: EmbeddedSignupPayload
+): Promise<{ ok: true; warnings: string[] } | { ok: false; error: string }> {
   try {
     await assertCanEditWhatsapp();
     const { tenantId } = await getTenantContext();
-    const normalized = normalizeEmbeddedSignupPayload(payload);
-    const tokenForLookup = payload.code ? await exchangeEmbeddedSignupCode(payload.code) : undefined;
-    const phone = await fetchMetaPhoneNumber(normalized.phoneNumberId, tokenForLookup);
 
-    await prisma.whatsappConnection.upsert({
-      where: {
-        tenantId_phoneNumberId: {
-          tenantId,
-          phoneNumberId: normalized.phoneNumberId,
-        },
-      },
-      create: {
-        tenantId,
-        businessAccountId: normalized.businessAccountId,
-        wabaId: normalized.wabaId,
-        phoneNumberId: normalized.phoneNumberId,
-        displayPhone: phone.display_phone_number,
-        verifiedName: phone.verified_name,
-        qualityRating: phone.quality_rating,
-        messagingLimit: phone.messaging_limit_tier,
-        status: "connected",
-        rawSignupPayload: payload as Prisma.InputJsonValue,
-        rawPhonePayload: phone as Prisma.InputJsonValue,
-      },
-      update: {
-        businessAccountId: normalized.businessAccountId,
-        wabaId: normalized.wabaId,
-        displayPhone: phone.display_phone_number,
-        verifiedName: phone.verified_name,
-        qualityRating: phone.quality_rating,
-        messagingLimit: phone.messaging_limit_tier,
-        status: "connected",
-        disconnectedAt: null,
-        connectedAt: new Date(),
-        rawSignupPayload: payload as Prisma.InputJsonValue,
-        rawPhonePayload: phone as Prisma.InputJsonValue,
-      },
+    // 1. El code es obligatorio: es la única prueba de que el administrador autorizó sus activos en Meta.
+    const code = typeof payload?.code === "string" ? payload.code.trim() : "";
+    if (!code) throw new Error("Meta no devolvió el código de autorización. Intenta conectar de nuevo.");
+
+    const accessToken = await exchangeEmbeddedSignupCode(code);
+    const normalized = normalizeEmbeddedSignupPayload(payload);
+
+    // 2. Resolver y validar la WABA con el token del cliente (no confiar en lo que manda el navegador).
+    let wabaId = normalized.wabaId;
+    if (!wabaId) {
+      const granted = await fetchGrantedWabaIds(accessToken);
+      if (granted.length !== 1) {
+        throw new Error("No se pudo identificar la cuenta de WhatsApp Business autorizada. Intenta conectar de nuevo.");
+      }
+      wabaId = granted[0];
+    }
+
+    // Esta llamada falla si el token del cliente no tiene acceso a la WABA indicada.
+    const phoneNumbers = await fetchWabaPhoneNumbers(wabaId, accessToken);
+    const phone = normalized.phoneNumberId
+      ? phoneNumbers.find((item) => item.id === normalized.phoneNumberId)
+      : phoneNumbers.length === 1
+        ? phoneNumbers[0]
+        : undefined;
+
+    if (!phone) {
+      throw new Error("El número seleccionado no pertenece a la cuenta de WhatsApp Business autorizada.");
+    }
+
+    // 3. Un número solo puede estar activo en una clínica.
+    const takenByOtherTenant = await prisma.whatsappConnection.findFirst({
+      where: { phoneNumberId: phone.id, status: "connected", tenantId: { not: tenantId } },
+      select: { id: true },
+    });
+    if (takenByOtherTenant) {
+      throw new Error("Este número de WhatsApp ya está conectado a otra clínica.");
+    }
+
+    // 4. Pasos posteriores al signup exigidos por Meta.
+    const warnings: string[] = [];
+    let webhookSubscribedAt: Date | null = null;
+    let phoneRegisteredAt: Date | null = null;
+    let template: { name: string; language: string; status: string } | null = null;
+
+    try {
+      await subscribeAppToWaba(wabaId, accessToken);
+      webhookSubscribedAt = new Date();
+    } catch (error) {
+      warnings.push(`Webhooks: ${errorMessage(error, "no se pudo suscribir la app.")}`);
+    }
+
+    const previous = await prisma.whatsappConnection.findUnique({
+      where: { tenantId_phoneNumberId: { tenantId, phoneNumberId: phone.id } },
+      select: { registrationPin: true },
+    });
+    const pin = decryptSecret(previous?.registrationPin) || String(randomInt(0, 1_000_000)).padStart(6, "0");
+
+    try {
+      await registerPhoneNumber(phone.id, pin, accessToken);
+      phoneRegisteredAt = new Date();
+    } catch (error) {
+      warnings.push(`Registro del número: ${errorMessage(error, "no se pudo registrar el número.")}`);
+    }
+
+    try {
+      template = await ensureNotificationTemplate(wabaId, accessToken);
+    } catch (error) {
+      warnings.push(`Plantilla de notificaciones: ${errorMessage(error, "no se pudo crear.")}`);
+    }
+
+    const { code: _omitCode, ...safePayload } = payload;
+    void _omitCode;
+
+    const data = {
+      businessAccountId: normalized.businessAccountId ?? "",
+      wabaId,
+      displayPhone: phone.display_phone_number,
+      verifiedName: phone.verified_name,
+      qualityRating: phone.quality_rating,
+      messagingLimit: phone.messaging_limit_tier,
+      status: "connected",
+      accessToken: encryptSecret(accessToken),
+      registrationPin: encryptSecret(pin),
+      webhookSubscribedAt,
+      phoneRegisteredAt,
+      setupError: warnings.length ? warnings.join("\n") : null,
+      templateName: template?.name ?? null,
+      templateLanguage: template?.language ?? null,
+      templateStatus: template?.status ?? null,
+      rawSignupPayload: safePayload as Prisma.InputJsonValue,
+      rawPhonePayload: phone as Prisma.InputJsonValue,
+    };
+
+    await prisma.$transaction([
+      // Solo una conexión activa por clínica.
+      prisma.whatsappConnection.updateMany({
+        where: { tenantId, status: "connected", phoneNumberId: { not: phone.id } },
+        data: { status: "disconnected", disconnectedAt: new Date(), accessToken: null },
+      }),
+      prisma.whatsappConnection.upsert({
+        where: { tenantId_phoneNumberId: { tenantId, phoneNumberId: phone.id } },
+        create: { tenantId, phoneNumberId: phone.id, ...data },
+        update: { ...data, disconnectedAt: null, connectedAt: new Date() },
+      }),
+    ]);
+
+    revalidatePath("/whatsapp");
+    return { ok: true, warnings };
+  } catch (error) {
+    console.error("Error completando Embedded Signup de WhatsApp:", error);
+    return { ok: false, error: errorMessage(error, "No se pudo completar la conexión de WhatsApp.") };
+  }
+}
+
+export async function disconnectWhatsappConnection(): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await assertCanEditWhatsapp();
+    const { tenantId } = await getTenantContext();
+
+    const connections = await prisma.whatsappConnection.findMany({
+      where: { tenantId, status: "connected" },
+      select: { wabaId: true, accessToken: true },
+    });
+
+    for (const connection of connections) {
+      const token = decryptSecret(connection.accessToken);
+      if (!token) continue;
+      try {
+        await unsubscribeAppFromWaba(connection.wabaId, token);
+      } catch (error) {
+        console.error("No se pudo quitar la suscripción de webhooks de la WABA:", error);
+      }
+    }
+
+    await prisma.whatsappConnection.updateMany({
+      where: { tenantId, status: "connected" },
+      data: { status: "disconnected", disconnectedAt: new Date(), accessToken: null },
     });
 
     revalidatePath("/whatsapp");
     return { ok: true };
   } catch (error) {
-    console.error("Error completando Embedded Signup de WhatsApp:", error);
-    return { ok: false, error: error instanceof Error ? error.message : "No se pudo completar la conexión de WhatsApp." };
+    console.error("Error desconectando WhatsApp:", error);
+    return { ok: false, error: errorMessage(error, "No se pudo desconectar WhatsApp.") };
   }
-}
-
-export async function disconnectWhatsappConnection() {
-  await assertCanEditWhatsapp();
-  const { tenantId } = await getTenantContext();
-
-  await prisma.whatsappConnection.updateMany({
-    where: { tenantId, status: "connected" },
-    data: { status: "disconnected", disconnectedAt: new Date() },
-  });
-
-  revalidatePath("/whatsapp");
-  return { ok: true };
 }
 
 export async function sendWhatsappTestMessage(input: { to: string; message: string }) {
-  await assertCanEditWhatsapp();
-  const connection = await getWhatsappConnection();
-  if (!connection || connection.status !== "connected") {
-    return { success: false, error: "No hay una conexión de WhatsApp activa para esta clínica." };
-  }
-
-  const message = input.message?.trim();
-  if (!message) return { success: false, error: "El mensaje de prueba no puede estar vacío." };
-
   try {
-    await sendWhatsappTextMessage({
-      phoneNumberId: connection.phoneNumberId,
-      to: input.to,
-      body: message,
-    });
-    return { success: true };
+    await assertCanEditWhatsapp();
+
+    const message = input.message?.trim();
+    if (!message) return { success: false as const, error: "El mensaje de prueba no puede estar vacío." };
+
+    return await sendTenantWhatsappTextMessage({ to: input.to, body: message });
   } catch (error) {
     console.error("Error enviando mensaje de prueba por WhatsApp:", error);
-    return { success: false, error: error instanceof Error ? error.message : "No se pudo enviar el mensaje de prueba." };
+    return { success: false as const, error: errorMessage(error, "No se pudo enviar el mensaje de prueba.") };
   }
 }
