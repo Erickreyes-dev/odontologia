@@ -129,30 +129,6 @@ function mapPacienteListado(r: PacienteListadoRecord): PacienteConUltimaConsulta
   };
 }
 
-/** Obtiene todos los pacientes que coinciden con los filtros para exportarlos. */
-export async function getPacientesParaExportar({
-  search,
-  filters,
-}: {
-  search?: string;
-  filters?: Partial<Record<"identidad" | "nombre" | "telefono" | "fechaNacimiento" | "correo" | "genero" | "activo", string>>;
-} = {}): Promise<PacienteConUltimaConsulta[]> {
-  try {
-  await requirePermission("ver_pacientes");
-    const where = await buildPacienteWhere(search, filters);
-    const records = await prisma.paciente.findMany({
-      where,
-      orderBy: { nombre: "asc" },
-      select: pacienteListadoSelect,
-    });
-    return records.map(mapPacienteListado);
-  } catch (error) {
-    console.error("Error al obtener pacientes para exportar:", error);
-    return [];
-  }
-}
-
-
 function buildBooleanFilter(term: string): boolean | undefined {
   const normalized = term.toLowerCase().trim();
   if (["activo", "activa", "si", "sí", "true", "1"].includes(normalized)) return true;

@@ -29,3 +29,13 @@ export function resolveCurrencyByCountry(countryCode: string | null | undefined)
   if (!countryCode) return COUNTRY_CURRENCY_MAP.HN;
   return COUNTRY_CURRENCY_MAP[countryCode.toUpperCase()] ?? COUNTRY_CURRENCY_MAP.HN;
 }
+
+/** Moneda configurada en la clínica, con el símbolo de esa moneda aunque no sea la de su país. */
+export function resolveTenantCurrency(tenant: { monedaCodigo?: string | null; paisCodigo?: string | null } | null | undefined) {
+  const country = resolveCurrencyByCountry(tenant?.paisCodigo);
+  const currency = tenant?.monedaCodigo?.trim().toUpperCase() || country.currency;
+  if (currency === country.currency) return country;
+
+  const symbol = Object.values(COUNTRY_CURRENCY_MAP).find((info) => info.currency === currency)?.symbol ?? currency;
+  return { ...country, currency, symbol };
+}

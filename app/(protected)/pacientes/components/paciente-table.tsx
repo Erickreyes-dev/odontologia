@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { DataTable } from "./data-table";
-import { getPacientes, getPacientesParaExportar } from "../actions";
+import { getPacientes } from "../actions";
 import { columns } from "./columns";
 import { PacienteConUltimaConsulta } from "../schema";
 import { ColumnFiltersState } from "@tanstack/react-table";
@@ -39,13 +39,6 @@ export function PacienteTable({ initialData }: PacienteTableProps) {
     setLoading(false);
   }, [pageSize]);
 
-  const handleExport = React.useCallback(async (search?: string, columnFilters?: ColumnFiltersState) => {
-    const filters = Object.fromEntries(
-      (columnFilters ?? []).map((filter) => [filter.id, String(filter.value ?? "")])
-    );
-    return getPacientesParaExportar({ search, filters });
-  }, []);
-
   return (
     <DataTable
       columns={columns}
@@ -54,7 +47,6 @@ export function PacienteTable({ initialData }: PacienteTableProps) {
       pageSize={pageSize}
       pageCount={pageCount}
       onPageChange={handlePageChange}
-      onExport={handleExport}
     />
   );
 }

@@ -8,6 +8,7 @@ import { MetodoPago, Prisma } from "@/lib/generated/prisma";
 import { tenantWhere, withTenantData } from "@/lib/tenant-query";
 import { getTenantContext } from "@/lib/tenant";
 import { ensureAccountingCatalogs } from "@/lib/accounting/catalogs";
+import { calcularEstadoResultados } from "@/lib/accounting/estado-resultados";
 import { regenerateHonorariosForConsulta, regenerateHonorariosForIngreso, syncIngresoFromPago } from "@/lib/accounting/sync";
 import { DescripcionEgresoSchema, EgresoSchema, EquipoInstrumentoSchema, EstadoResultadosImpuestoSchema, HonorarioEstadoSchema, HonorarioUpdateSchema, IngresoSchema, TipoEgresoSchema, TipoIngresoSchema } from "./schema";
 
@@ -447,33 +448,10 @@ export async function getEstadoResultados(year: number, month: number) {
     }),
     prisma.consulta.count({ where: await tenantWhere<Prisma.ConsultaWhereInput>({ fechaConsulta: { gte: from, lte: to } }) }),
   ]);
-  const ingresosServicios = ingresos.filter(i => i.tipoIngreso.nombre === "Servicio").reduce((a, i) => a + n(i.monto), 0);
-  const otrosIngresos = ingresos.filter(i => i.tipoIngreso.nombre !== "Servicio").reduce((a, i) => a + n(i.monto), 0);
-  const totalIngresos = ingresosServicios + otrosIngresos;
-  const agruparEgresosPorCategoria = (categoria: string) => egresos.filter(e => e.tipoEgreso.categoriaEstadoResultados === categoria).reduce<Record<string, number>>((acc, e) => { acc[e.tipoEgreso.nombre] = (acc[e.tipoEgreso.nombre] ?? 0) + n(e.monto); return acc; }, {});
-  const totalPorTipo = (items: Record<string, number>) => Object.values(items).reduce((total, monto) => total + monto, 0);
-  const honorariosMedicos = honorarios.reduce((a, h) => a + n(h.comision), 0);
-  const costosPorTipo = agruparEgresosPorCategoria("COSTOS");
-  const gastosOperacionPorTipo = agruparEgresosPorCategoria("GASTOS_OPERACION");
-  const gastosFinancierosPorTipo = agruparEgresosPorCategoria("GASTOS_FINANCIEROS");
-  const impuestosPorTipo = agruparEgresosPorCategoria("IMPUESTOS");
-  const materiales = costosPorTipo["Materiales Odontológicos"] ?? 0;
-  const laboratorio = costosPorTipo["Laboratorio"] ?? 0;
-  const costos = honorariosMedicos + totalPorTipo(costosPorTipo);
-  const gastosOperacion = totalPorTipo(gastosOperacionPorTipo);
-  const gastosFinancieros = totalPorTipo(gastosFinancierosPorTipo);
-  const impuestosRegistrados = totalPorTipo(impuestosPorTipo);
-  const utilidadBruta = totalIngresos - costos;
-  const utilidadOperativa = utilidadBruta - gastosOperacion;
-  const utilidadAntesImpuestos = utilidadOperativa - gastosFinancieros;
   const impuestoConfiguracion = {
     activo: tenant?.estadoResultadosImpuestoActivo ?? false,
     nombre: tenant?.estadoResultadosImpuestoNombre ?? "Impuesto ISV",
     tasa: n(tenant?.estadoResultadosImpuestoTasa ?? 15),
   };
-  const impuestoCalculado = impuestoConfiguracion.activo ? Math.max(utilidadAntesImpuestos, 0) * (impuestoConfiguracion.tasa / 100) : 0;
-  const impuestos = impuestosRegistrados + impuestoCalculado;
-  const utilidadNeta = utilidadAntesImpuestos - impuestos;
-  const pct = (v: number) => totalIngresos ? (v / totalIngresos) * 100 : 0;
-  return { month, year, ingresosServicios, otrosIngresos, totalIngresos, honorariosMedicos, materiales, laboratorio, costos, utilidadBruta, gastosOperacion, utilidadOperativa, gastosFinancieros, utilidadAntesImpuestos, impuestosRegistrados, impuestoConfiguracion, impuestoCalculado, impuestos, utilidadNeta, pacientesAtendidos, ticketPromedio: pacientesAtendidos ? totalIngresos / pacientesAtendidos : 0, indicadores: { margenBruto: pct(utilidadBruta), margenOperativo: pct(utilidadOperativa), margenNeto: pct(utilidadNeta), costoVentas: pct(costos), indiceHonorarios: pct(honorariosMedicos), costoMateriales: pct(materiales), costoLaboratorio: pct(laboratorio), gastosOperativos: pct(gastosOperacion) }, costosPorTipo, gastosOperacionPorTipo, gastosFinancierosPorTipo, impuestosPorTipo };
+  return { month, year, ...calcularEstadoResultados({ ingresos, egresos, honorarios, pacientesAtendidos, impuestoConfiguracion }) };
 }

@@ -1,4 +1,5 @@
 import { getEstadoResultados } from "../actions";
+import { ContabilidadExcelButton } from "../components/contabilidad-excel-button";
 import { MonthYearFilter } from "../components/month-year-filter";
 import { EstadoResultadosPdfButton } from "./components/estado-resultados-pdf-button";
 
@@ -24,7 +25,10 @@ export default async function EstadoResultadosPage(props: { searchParams: Promis
     <div className="space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Estado de resultados</h1>
-        <EstadoResultadosPdfButton data={r} />
+        <div className="flex flex-wrap items-start gap-2">
+          <EstadoResultadosPdfButton data={r} />
+          <ContabilidadExcelButton />
+        </div>
       </div>
       <MonthYearFilter month={month} year={year} />
       <div className="max-w-2xl rounded-lg border bg-green-50 p-4 text-sm text-green-950">

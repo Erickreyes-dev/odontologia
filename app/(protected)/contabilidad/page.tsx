@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ContabilidadExcelButton } from "./components/contabilidad-excel-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 const links = [
@@ -12,5 +13,5 @@ const links = [
 ];
 
 export default function ContabilidadPage() {
-  return <div className="space-y-6 p-4"><h1 className="text-2xl font-bold">Contabilidad y finanzas</h1><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{links.map(([title,url]) => <Link key={url} href={url}><Card className="h-full transition hover:border-primary"><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent className="text-sm text-muted-foreground">Gestionar {title.toLowerCase()}.</CardContent></Card></Link>)}</div></div>;
+  return <div className="space-y-6 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">Contabilidad y finanzas</h1><ContabilidadExcelButton /></div><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{links.map(([title,url]) => <Link key={url} href={url}><Card className="h-full transition hover:border-primary"><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent className="text-sm text-muted-foreground">Gestionar {title.toLowerCase()}.</CardContent></Card></Link>)}</div></div>;
 }
