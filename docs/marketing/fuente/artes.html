@@ -1,0 +1,32 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><style>
+@font-face{font-family:Funnel;src:url(funnel.woff2);font-weight:300 800}@font-face{font-family:Geist;src:url(geist.woff);font-weight:100 900}
+*{box-sizing:border-box;margin:0}body{background:#777;font-family:Geist}
+.a{position:relative;width:1080px;height:1350px;overflow:hidden;margin-bottom:40px;padding:84px 76px;background:#062a38;color:#fff}.st{height:1920px;padding-top:250px}
+.cy{background:#67e8f9;color:#062a38}.wh{background:#fff;color:#062a38}
+h1{font:700 100px/1 Funnel;letter-spacing:-.025em;text-wrap:balance}h1 i{font-style:normal;color:#9fc3d0;display:block}.cy h1 i{color:#0b5a6e}.wh h1 i{color:#64808c}
+.p{font-size:35px;line-height:1.38;margin-top:26px;color:#c5dbe3;max-width:850px}.cy .p{color:#0a4252}.wh .p{color:#3c5a67}
+.f{position:absolute;left:0;right:0;bottom:0;height:112px;padding:0 76px;display:flex;align-items:center;justify-content:space-between;background:#062a38;color:#fff;font-size:29px;z-index:9}.f b{font:700 37px Funnel;letter-spacing:-.01em}.f span{color:#c5dbe3}.st .f{bottom:0;height:300px;padding-bottom:150px}
+.c{position:absolute;overflow:hidden;background:#fff;border-radius:26px;box-shadow:0 34px 80px -20px rgba(2,20,28,.55)}.c img{position:absolute;display:block;max-width:none}
+.ej{position:absolute;font-size:23px;z-index:8;color:#9fc3d0}.cy .ej{color:#0a4252}.wh .ej{color:#557380}
+.nb{position:absolute;width:640px;height:760px;background:repeating-linear-gradient(#fdfaf0 0 62px,#bcd3dc 62px 64px);transform:rotate(-7deg);font:44px/64px "Segoe Print","Ink Free",cursive;color:#28405e;padding:66px 30px 0 104px;box-shadow:0 30px 70px rgba(0,0,0,.45);border-radius:6px}.nb:before{content:"";position:absolute;left:78px;top:0;bottom:0;width:3px;background:#e59a9a}.nb s{text-decoration-thickness:5px;text-decoration-color:#c23b3b}.nb em{color:#c23b3b;font-style:normal}
+.ph{position:absolute;border:14px solid #062a38;border-radius:64px;overflow:hidden;background:#fff;box-shadow:0 40px 90px -20px rgba(2,20,28,.5)}.ph img{position:absolute;max-width:none}
+.btn{display:inline-block;background:#67e8f9;color:#062a38;font-weight:650;font-size:42px;padding:32px 48px;border-radius:20px}
+.li{list-style:none;padding:0;font-size:38px;line-height:1;color:#fff}.li li{padding:25px 0;border-top:2px solid #1f4c5d;display:flex;justify-content:space-between}.li span{color:#9fc3d0}
+</style><body><script>
+const crop=(f,vw,x,y,w,h,s,l,t,extra="")=>`<div class="c" style="left:${l}px;top:${t}px;width:${w*s}px;height:${h*s}px;${extra}"><img src="shots/${f}.png" style="width:${vw*s}px;left:${-x*s}px;top:${-y*s}px"></div>`;
+const F=(ej=1)=>`<div class="f"><b>MediSoftCore</b><span>medisoftcore.com</span></div>`,E=(l,t)=>`<div class="ej" style="left:${l}px;top:${t}px">Datos de ejemplo</div>`;
+const nb=(l,t)=>`<div class="nb" style="left:${l}px;top:${t}px">Miércoles 23<br>8:00 Carlos M.<br><s>9:00 Ana</s><br>9:30 Ana?? <em>llamar</em><br>10:30 José<br><s>2:00 Mariana</s><br><em>¿cuánto debe?</em><br>3:00 Sofía<br>pedir guantes!!</div>`;
+const cards=(l,t,s,n=3)=>crop("N-calendario",560,16,914,528,62+n*174,s,l,t);
+const oferta=`<ul class="li"><li>Agenda y expediente</li><li>Odontograma</li><li>Planes, cobros y cuotas</li><li>Contabilidad de la clínica</li><li>Página web para recibir solicitudes</li></ul>`;
+const A={
+"01-cuaderno":["",`<h1>Tu clínica ya no cabe <i>en un cuaderno.</i></h1>${nb(-20,520)}${cards(366,500,1.27)}${E(366,458)}${F()}`],
+"02-agenda":["cy",`<h1>Quién viene, a qué hora <i>y con quién.</i></h1>${crop("N-calendario",560,8,392,544,486,1.56,76,446)}${crop("N-calendario",560,33,1662,494,158,1.25,386,1032)}${E(76,400)}${F()}`],
+"03-odontograma":["wh",`<h1 style="font-size:80px;line-height:1.06">Marca la pieza. <i>Queda en el historial.</i></h1>${crop("odo-3",974,425,178,549,368,1.968,0,296,"border-radius:0;box-shadow:none")}${crop("odo-3",974,322,560,652,170,1.42,77,992)}${E(810,262)}${F()}`],
+"04-cuotas":["",`<h1>El saldo, en cuotas. <i>Siempre sabes cuánto falta.</i></h1>${crop("N-financiamiento",600,8,486,584,502,1.48,108,452)}${E(108,1204).replace("1204","412")}${F()}`],
+"05-finanzas":["cy",`<h1>Sabes cuánto entró. <i>Y también cuánto quedó.</i></h1>${crop("N-resultados",560,24,304,512,442,1.62,125,490)}${E(125,448)}${F()}`],
+"06-pagina-web":["wh",`<h1>Tu clínica estrena <i>página web.</i></h1><p class="p" style="max-width:370px;margin-top:40px">Tus pacientes ven servicios, precios y promociones, y piden su cita desde el teléfono.</p><p class="p" style="max-width:370px;font-weight:600;color:#0e7490">Cada clínica recibe su propia dirección.</p><div class="ph" style="left:510px;top:330px;width:494px;height:1000px"><img src="shots/N-web.png" style="width:466px;left:0;top:14px"></div>${E(76,1150)}${F()}`],
+"07-prueba-gratis":["",`<h1 style="font-size:236px;color:#67e8f9">7 días</h1><h1 style="font-size:88px;margin-top:6px">para probarlo gratis.</h1><div style="margin-top:52px">${oferta}</div><div class="btn" style="margin-top:34px">Crea tu clínica hoy</div><p style="font-size:26px;color:#9fc3d0;margin-top:28px;line-height:1.4;text-wrap:balance">Prueba disponible en el plan Start Dental, hasta 3 usuarios. Después, US$23 al mes.</p>${F()}`],
+"08-historia-cuaderno":["st",`<h1 style="font-size:112px">Tu clínica ya no cabe <i>en un cuaderno.</i></h1>${nb(0,760)}${cards(330,800,1.32,4)}${E(812,752)}${F()}`],
+"09-historia-prueba":["st",`<h1 style="font-size:262px;color:#67e8f9">7 días</h1><h1 style="font-size:92px;margin-top:6px">para probarlo gratis.</h1><div style="margin-top:80px">${oferta.replace('class="li"','class="li" style="font-size:43px"')}</div><div class="btn" style="margin-top:60px;font-size:50px">Crea tu clínica hoy</div><p style="font-size:30px;color:#9fc3d0;margin-top:36px;line-height:1.4">Prueba disponible en el plan Start Dental, hasta 3 usuarios. Después, US$23 al mes.</p>${F()}`]};
+document.body.innerHTML=Object.entries(A).map(([k,[c,h]])=>`<section id="a${k}" class="a ${c}">${h}</section>`).join("");
+</script></body></html>
