@@ -163,8 +163,8 @@ export async function getDatosNuevoCobro() {
   return {
     pacientes: pacientes.map((paciente) => ({ id: paciente.id, nombre: `${paciente.nombre} ${paciente.apellido}`, identidad: paciente.identidad })),
     planes,
-    planesActivos: planesActivos.map(({ id, nombre, pacienteId, montoTotal }) => ({ id, nombre, pacienteId, montoTotal })),
-    cotizaciones: cotizaciones.map(({ id, total, pacienteId }) => ({ id, total, pacienteId })),
+    planesActivos: planesActivos.map(({ id, nombre, pacienteId, montoTotal, disponible }) => ({ id, nombre, pacienteId, montoTotal, disponible })),
+    cotizaciones: cotizaciones.map(({ id, total, pacienteId, disponible }) => ({ id, total, pacienteId, disponible })),
     // Solo la próxima cuota que aún no tiene orden, para no cobrar la misma dos veces.
     financiamientos: financiamientos.flatMap((financiamiento) => {
       const [cuota] = cuotasSinOrden(financiamiento.cuotasFinanciamiento, financiamiento.ordenesCobro);

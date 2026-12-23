@@ -25,7 +25,7 @@ import { generatePagoEmailHtml } from "@/lib/templates/clinical-notifications";
 import { getTenantEmailBranding } from "@/lib/tenant-branding";
 import { formatWhatsappDate, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 import { quitarIngresos, syncIngresoFromPago } from "@/lib/accounting/sync";
-import { bloquearOrden } from "@/lib/cobros";
+import { aCentavos, bloquearFinanciamiento, bloquearOrden, bloquearPorFinanciar, porFinanciar, seleccionPorFinanciar } from "@/lib/cobros";
 import { getTenantContext } from "@/lib/tenant";
 import { formatMoneyAmount } from "@/lib/currency-format";
 import { getTenantCurrency } from "@/lib/tenant-currency";
@@ -52,39 +52,32 @@ const getMetodoPagoLabel = (metodo: MetodoPago) => {
   }
 };
 
-async function calcularMontoPendientePlan(planTratamientoId: string): Promise<number> {
-  const plan = await prisma.planTratamiento.findFirst({
-    where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ id: planTratamientoId }),
-    include: {
-      etapas: {
-        include: { servicios: { include: { servicio: true } } },
-      },
-      ordenesCobro: {
-        where: {
-          estado: "PAGADA",
-          financiamientoId: null,
-        },
-        select: { monto: true },
-      },
-    },
-  });
-
-  if (!plan) return 0;
-
-  const totalPlan = plan.etapas.reduce((acc, etapa) => {
-    const subtotal = etapa.servicios.reduce((sum, servicio) => {
-      const precio = Number(servicio.precioAplicado ?? servicio.servicio.precioBase);
-      return sum + precio * servicio.cantidad;
-    }, 0);
-    return acc + subtotal;
-  }, 0);
-
-  const totalPagadoSinFinanciamiento = plan.ordenesCobro.reduce(
-    (acc, orden) => acc + Number(orden.monto),
-    0
-  );
-
-  return Math.max(totalPlan - totalPagadoSinFinanciamiento, 0);
+/** Motivo por el que no se puede financiar ese monto, o null si se puede. */
+async function impideFinanciar(
+  db: Prisma.TransactionClient,
+  { planTratamientoId, cotizacionId, montoTotal }: { planTratamientoId?: string | null; cotizacionId?: string | null; montoTotal: number }
+): Promise<string | null> {
+  if (planTratamientoId) {
+    const plan = await db.planTratamiento.findFirst({
+      where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ id: planTratamientoId }),
+      select: seleccionPorFinanciar,
+    });
+    if (!plan) return "No se encontró el plan de tratamiento.";
+    const { monto, financiado, disponible } = porFinanciar(plan);
+    if (!disponible) {
+      return financiado
+        ? "Este plan ya está financiado. Si el financiamiento anterior tiene un error, cancélalo antes de crear otro."
+        : "Todo este plan ya está pagado o tiene órdenes por cobrar, así que no queda nada por financiar.";
+    }
+    if (monto > 0 && aCentavos(monto) !== aCentavos(montoTotal)) return "El monto por financiar de este plan cambió. Elige el plan otra vez y revisa el monto.";
+  }
+  if (cotizacionId) {
+    const otro = await db.financiamiento.count({
+      where: await tenantWhere<Prisma.FinanciamientoWhereInput>({ cotizacionId, estado: { not: "CANCELADO" } }),
+    });
+    if (otro > 0) return "Esta cotización ya está financiada. Si el financiamiento anterior tiene un error, cancélalo antes de crear otro.";
+  }
+  return null;
 }
 
 /** Siguiente número del año. Sigue al más alto, no a la cantidad: si falta uno, contar daría un número repetido. */
@@ -200,12 +193,7 @@ export async function createFinanciamiento(
 > {
   try {
   await requirePermission("crear_financiamiento");
-    const montoPlan =
-      data.planTratamientoId ? await calcularMontoPendientePlan(data.planTratamientoId) : null;
-    const validated = CreateFinanciamientoSchema.parse({
-      ...data,
-      montoTotal: montoPlan && montoPlan > 0 ? montoPlan : data.montoTotal,
-    });
+    const validated = CreateFinanciamientoSchema.parse(data);
     const [paciente, cotizacion, plan] = await Promise.all([
       prisma.paciente.findFirst({
         where: await tenantWhere<Prisma.PacienteWhereInput>({ id: validated.pacienteId, activo: true }),
@@ -259,6 +247,10 @@ export async function createFinanciamiento(
     const cuotasConCentavoExtra = montoConInteresCentavos % cuotas;
 
     const result = await prisma.$transaction(async (tx) => {
+      await bloquearPorFinanciar(tx, { planId: validated.planTratamientoId, cotizacionId: validated.cotizacionId });
+      const impedimento = await impideFinanciar(tx, validated);
+      if (impedimento) throw new Error(impedimento);
+
       const financiamiento = await tx.financiamiento.create({
         data: await withTenantData({
           id: randomUUID(),
@@ -340,6 +332,44 @@ export async function createFinanciamiento(
       success: false,
       error: error instanceof Error ? error.message : "Error al crear financiamiento",
     };
+  }
+}
+
+/** Cancela un financiamiento que todavía no tiene pagos, por ejemplo uno creado con un error. */
+export async function cancelarFinanciamiento(id: string): Promise<{ success: true } | { success: false; error: string }> {
+  try {
+    await requirePermission("editar_pago");
+    const { tenantId } = await getTenantContext();
+    const resultado = await prisma.$transaction(async (tx) => {
+      // Primero las órdenes y luego el financiamiento, igual que al cobrar.
+      await tx.$queryRaw`SELECT id FROM OrdenDeCobro WHERE financiamientoId = ${id} AND tenantId = ${tenantId} FOR UPDATE`;
+      await bloquearFinanciamiento(tx, id);
+      const financiamiento = await tx.financiamiento.findFirst({
+        where: { id, tenantId },
+        select: {
+          pacienteId: true,
+          estado: true,
+          cuotasFinanciamiento: { where: { pagada: true }, select: { id: true }, take: 1 },
+          ordenesCobro: { where: { pagos: { some: { estado: { not: "REVERTIDO" } } } }, select: { id: true }, take: 1 },
+        },
+      });
+      if (!financiamiento) return { error: "No se encontró el financiamiento." };
+      if (financiamiento.estado === "CANCELADO") return { error: "Este financiamiento ya está cancelado." };
+      if (financiamiento.cuotasFinanciamiento.length || financiamiento.ordenesCobro.length) {
+        return { error: "Este financiamiento ya tiene pagos. Para cancelarlo, primero revierte sus pagos." };
+      }
+      await tx.ordenDeCobro.updateMany({ where: { financiamientoId: id, tenantId, estado: "PENDIENTE" }, data: { estado: "ANULADA" } });
+      await tx.financiamiento.update({ where: { id }, data: { estado: FinanciamientoEstado.CANCELADO } });
+      return { pacienteId: financiamiento.pacienteId };
+    });
+    if ("error" in resultado) return { success: false, error: resultado.error ?? "No se pudo cancelar el financiamiento." };
+
+    revalidatePath("/pagos", "layout");
+    revalidatePath(`/pacientes/${resultado.pacienteId}/perfil`);
+    return { success: true };
+  } catch (error) {
+    console.error("Error al cancelar el financiamiento:", error);
+    return { success: false, error: error instanceof Error && error.name === "PermissionError" ? error.message : "No se pudo cancelar el financiamiento. Intenta de nuevo." };
   }
 }
 
@@ -1164,19 +1194,23 @@ export async function sendPagoWhatsapp(
  * Obtiene cotizaciones aceptadas para select
  */
 export async function getCotizacionesAceptadas(): Promise<
-  { id: string; total: number; pacienteId: string; pacienteNombre: string }[]
+  { id: string; total: number; pacienteId: string; pacienteNombre: string; disponible: boolean }[]
 > {
   await requirePermission("ver_pagos");
   try {
     const cotizaciones = await prisma.cotizacion.findMany({
       where: await tenantWhere<Prisma.CotizacionWhereInput>({ estado: "aceptada" }),
-      include: { paciente: { select: { nombre: true, apellido: true } } },
+      include: {
+        paciente: { select: { nombre: true, apellido: true } },
+        financiamientos: { where: { estado: { not: "CANCELADO" } }, select: { id: true }, take: 1 },
+      },
     });
     return cotizaciones.map((c) => ({
       id: c.id,
       total: Number(c.total),
       pacienteId: c.pacienteId,
       pacienteNombre: `${c.paciente.nombre} ${c.paciente.apellido}`,
+      disponible: c.financiamientos.length === 0,
     }));
   } catch (error) {
     console.error("Error al obtener cotizaciones:", error);
@@ -1188,7 +1222,7 @@ export async function getCotizacionesAceptadas(): Promise<
  * Obtiene planes de tratamiento activos para select
  */
 export async function getPlanesActivos(): Promise<
-  { id: string; nombre: string; pacienteNombre: string; pacienteId: string; montoTotal: number }[]
+  { id: string; nombre: string; pacienteNombre: string; pacienteId: string; montoTotal: number; disponible: boolean }[]
 > {
   await requirePermission("ver_pagos");
   try {
@@ -1198,40 +1232,21 @@ export async function getPlanesActivos(): Promise<
         id: true,
         nombre: true,
         paciente: { select: { nombre: true, apellido: true, id: true } },
-        etapas: {
-          select: {
-            servicios: {
-              select: { precioAplicado: true, cantidad: true, servicio: { select: { precioBase: true } } },
-            },
-          },
-        },
-        ordenesCobro: {
-          where: {
-            estado: "PAGADA",
-            financiamientoId: null,
-          },
-          select: { monto: true },
-        },
+        ...seleccionPorFinanciar,
       },
       orderBy: { nombre: "asc" },
     });
-    return planes.map((p) => ({
-      id: p.id,
-      nombre: p.nombre,
-      pacienteId: p.paciente.id,
-      pacienteNombre: `${p.paciente.nombre} ${p.paciente.apellido}`,
-      montoTotal: Math.max(
-        p.etapas.reduce((acc, etapa) => {
-          const subtotal = etapa.servicios.reduce((sum, servicio) => {
-            const precio = Number(servicio.precioAplicado ?? servicio.servicio.precioBase);
-            return sum + precio * servicio.cantidad;
-          }, 0);
-          return acc + subtotal;
-        }, 0) -
-          p.ordenesCobro.reduce((acc, orden) => acc + Number(orden.monto), 0),
-        0
-      ),
-    }));
+    return planes.map((p) => {
+      const { monto, disponible } = porFinanciar(p);
+      return {
+        id: p.id,
+        nombre: p.nombre,
+        pacienteId: p.paciente.id,
+        pacienteNombre: `${p.paciente.nombre} ${p.paciente.apellido}`,
+        montoTotal: monto,
+        disponible,
+      };
+    });
   } catch (error) {
     console.error("Error al obtener planes:", error);
     return [];

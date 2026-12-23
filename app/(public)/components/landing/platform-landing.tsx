@@ -35,6 +35,7 @@ function Heading({ title, soft, children }: { title: string; soft?: string; chil
 
 export function PlatformLanding({ lang, packages }: { lang: Lang; packages: LandingPackage[] }) {
   const text = landingContent[lang];
+  const enIngles = lang === "en" ? "?lang=en" : "";
   const trialDays = Math.max(0, ...packages.map((item) => item.trialDays));
   const links = [
     ["#como-funciona", text.nav.how],
@@ -73,10 +74,10 @@ export function PlatformLanding({ lang, packages }: { lang: Lang; packages: Land
               <LanguageSwitch lang={lang} />
               <ThemeToggle />
             </div>
-            <Link href="/login" className="hidden whitespace-nowrap px-1.5 py-2 text-sm font-medium min-[350px]:block sm:px-2 sm:text-[15px] hover:text-cyan-700 dark:hover:text-cyan-300">
+            <Link href={`/login${enIngles}`} className="hidden whitespace-nowrap px-1.5 py-2 text-sm font-medium min-[350px]:block sm:px-2 sm:text-[15px] hover:text-cyan-700 dark:hover:text-cyan-300">
               {text.nav.login}
             </Link>
-            <Link href="/registro-clinica" className={`${primary} h-10 px-3 text-sm sm:px-4 sm:text-[15px]`}>
+            <Link href={`/registro-clinica${enIngles}`} className={`${primary} h-10 px-3 text-sm sm:px-4 sm:text-[15px]`}>
               {text.nav.cta}
             </Link>
           </div>
@@ -102,7 +103,7 @@ export function PlatformLanding({ lang, packages }: { lang: Lang; packages: Land
                 </p>
                 <div className="flex shrink-0 flex-wrap items-center gap-3">
                   <Link
-                    href="/registro-clinica"
+                    href={`/registro-clinica${enIngles}`}
                     className="inline-flex h-14 items-center whitespace-nowrap rounded-xl bg-cyan-300 px-7 text-lg font-semibold text-[#062a38] transition-[transform,background-color] hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300 active:scale-[0.97]"
                   >
                     {text.nav.cta}
@@ -222,7 +223,7 @@ export function PlatformLanding({ lang, packages }: { lang: Lang; packages: Land
             <span className="font-semibold text-white">MediSoftCore</span> {text.footer.tagline}
           </p>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 sm:ml-auto">
-            <Link href="/login" className="hover:text-foreground">
+            <Link href={`/login${enIngles}`} className="hover:text-foreground">
               {text.footer.login}
             </Link>
             <Link href="/politicas-de-privacidad" className="hover:text-foreground">

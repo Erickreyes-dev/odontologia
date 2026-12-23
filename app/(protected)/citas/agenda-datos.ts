@@ -19,6 +19,7 @@ const seleccion = {
   pacienteId: true,
   medicoId: true,
   consultorioId: true,
+  recordatorioEnviadoAt: true,
   paciente: { select: { nombre: true, apellido: true, telefono: true } },
   medico: { select: { empleado: { select: { nombre: true, apellido: true } } } },
   consultorio: { select: { nombre: true } },
@@ -40,6 +41,7 @@ const aCitaAgenda = (cita: Registro, zona: string): CitaAgenda => ({
   medico: `${cita.medico.empleado.nombre} ${cita.medico.empleado.apellido}`,
   consultorioId: cita.consultorioId,
   consultorio: cita.consultorio.nombre,
+  recordatorio: cita.recordatorioEnviadoAt && diaEnZona(cita.recordatorioEnviadoAt, zona),
 });
 
 export async function getCitasEntre(desde: string, hasta: string, zona: string): Promise<CitaAgenda[]> {

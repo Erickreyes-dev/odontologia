@@ -3,7 +3,7 @@ import HeaderComponent from "@/components/HeaderComponent";
 import NoAcceso from "@/components/noAccess";
 import { UserPlus } from "lucide-react";
 import { PacienteFormulario } from "../components/Form";
-import { getSegurosActivos } from "../../seguros/actions";
+import { getSegurosParaPaciente } from "../../seguros/datos";
 import { getCatalogosPaciente } from "../actions";
 
 export default async function Create() {
@@ -16,7 +16,7 @@ export default async function Create() {
         return <NoAcceso />;
     }
 
-    const [seguros, catalogos] = await Promise.all([getSegurosActivos(), getCatalogosPaciente()]);
+    const [seguros, catalogos] = await Promise.all([getSegurosParaPaciente(), getCatalogosPaciente()]);
 
     // Inicializamos con un valor específico para puesto
     const initialData = {

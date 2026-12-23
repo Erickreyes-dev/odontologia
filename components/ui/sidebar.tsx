@@ -53,6 +53,15 @@ function useSidebar() {
   return context
 }
 
+/**
+ * El contenido llega del servidor por partes. Si una etiqueta lo recibe directamente y todavía se está
+ * descargando, React repite la etiqueta, cree que la página no coincide y la vuelve a dibujar entera
+ * (error 418). Con un componente en medio, la espera ocurre aquí y la página se conserva.
+ */
+function Contenido({ children }: { children?: React.ReactNode }) {
+  return <>{children}</>
+}
+
 const SidebarProvider = React.forwardRef<
   HTMLDivElement,
   React.ComponentProps<"div"> & {
@@ -153,7 +162,7 @@ const SidebarProvider = React.forwardRef<
             ref={ref}
             {...props}
           >
-            {children}
+            <Contenido>{children}</Contenido>
           </div>
         </TooltipProvider>
       </SidebarContext.Provider>
@@ -260,7 +269,7 @@ const Sidebar = React.forwardRef<
             data-sidebar="sidebar"
             className="flex h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow"
           >
-            {children}
+            <Contenido>{children}</Contenido>
           </div>
         </div>
       </div>

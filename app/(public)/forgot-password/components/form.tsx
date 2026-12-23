@@ -1,99 +1,53 @@
 "use client";
 
-import { Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { useState, useTransition, type FormEvent } from "react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import type { Locale } from "@/lib/i18n/translations";
+import { CampoClave } from "../../components/acceso/campo";
+import { textosAcceso } from "../../components/acceso/textos";
 import { resetPassword } from "../actions";
 
-interface Props {
-  token: string;
-}
-
-export default function ResetPasswordForm({ token }: Props) {
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [isPending, startTransition] = useTransition();
-
+export default function ResetPasswordForm({ token, lang }: { token: string; lang: Locale }) {
+  const t = textosAcceso[lang];
   const router = useRouter();
+  const [clave, setClave] = useState("");
+  const [error, setError] = useState<string>();
+  const [pendiente, startTransition] = useTransition();
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newPassword.length < 8) {
-      toast.error("La contraseña debe tener al menos 8 caracteres");
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      toast.info("Las contraseñas no coinciden");
-      return;
-    }
-
+  const guardar = (evento: FormEvent) => {
+    evento.preventDefault();
+    if (clave.length < 8) return setError(t.nueva.corta);
+    setError(undefined);
     startTransition(async () => {
-      const res = await resetPassword(token, newPassword);
-      if (res.success) {
-        toast.success("Contraseña cambiada con éxito");
+      try {
+        const respuesta = await resetPassword(token, clave);
+        if (!respuesta.success) return setError(respuesta.error);
+        toast.success(t.nueva.guardada);
         router.push("/login");
-      } else {
-        toast.error(res.error);
+      } catch {
+        setError(t.registro.sinConexion);
       }
     });
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      <div>
-        <label htmlFor="newPassword" className="mb-1 block text-sm font-medium text-slate-100">
-          Nueva contraseña
-        </label>
-        <div className="relative">
-          <Input
-            id="newPassword"
-            type={showNew ? "text" : "password"}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.currentTarget.value)}
-            disabled={isPending}
-            className="border-slate-700 bg-slate-950/60 pr-10 text-white"
-          />
-          <button
-            type="button"
-            onClick={() => setShowNew(!showNew)}
-            className="absolute inset-y-0 right-3 flex items-center text-slate-400 transition hover:text-white"
-          >
-            {showNew ? <EyeOff size={18} /> : <Eye size={18} />}
-          </button>
-        </div>
-      </div>
-
-      <div>
-        <label htmlFor="confirmPassword" className="mb-1 block text-sm font-medium text-slate-100">
-          Confirmar contraseña
-        </label>
-        <div className="relative">
-          <Input
-            id="confirmPassword"
-            type={showConfirm ? "text" : "password"}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.currentTarget.value)}
-            disabled={isPending}
-            className="border-slate-700 bg-slate-950/60 pr-10 text-white"
-          />
-          <button
-            type="button"
-            onClick={() => setShowConfirm(!showConfirm)}
-            className="absolute inset-y-0 right-3 flex items-center text-slate-400 transition hover:text-white"
-          >
-            {showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
-          </button>
-        </div>
-      </div>
-
-      <Button type="submit" disabled={isPending} className="w-full bg-cyan-600 hover:bg-cyan-500">
-        {isPending ? "Cambiando..." : "Cambiar contraseña"}
+    <form onSubmit={guardar} noValidate className="mt-7 space-y-5">
+      <CampoClave
+        name="nueva"
+        etiqueta={t.nueva.contrasena}
+        ayuda={t.nueva.minimo}
+        error={error}
+        value={clave}
+        onChange={(evento) => setClave(evento.target.value)}
+        autoComplete="new-password"
+        autoFocus
+        disabled={pendiente}
+        textos={t.entrar}
+      />
+      <Button type="submit" variant="brand" disabled={pendiente} className="h-11 w-full text-[15px]">
+        {pendiente ? t.nueva.guardando : t.nueva.boton}
       </Button>
     </form>
   );

@@ -1,3 +1,5 @@
+import { escaparHtml } from "@/lib/escapar-html";
+
 export function generateRootTenantRegistrationNotificationHtml(params: {
   consultorioNombre: string;
   tenantSlug: string;
@@ -9,16 +11,16 @@ export function generateRootTenantRegistrationNotificationHtml(params: {
 }) {
   return `
     <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.6;">
-      <h2 style="margin-bottom: 12px;">Nuevo tenant registrado</h2>
+      <h2 style="margin-bottom: 12px;">Nueva clínica registrada</h2>
       <p>Se registró una nueva clínica en la plataforma.</p>
       <ul>
-        <li><strong>Clínica:</strong> ${params.consultorioNombre}</li>
-        <li><strong>Slug:</strong> ${params.tenantSlug}</li>
-        <li><strong>Contacto:</strong> ${params.contactoNombre}</li>
-        <li><strong>Correo:</strong> ${params.contactoCorreo}</li>
-        <li><strong>Plan:</strong> ${params.planNombre}</li>
-        <li><strong>Tamaño equipo:</strong> ${params.teamSize}</li>
-        <li><strong>País:</strong> ${params.paisCodigo}</li>
+        <li><strong>Clínica:</strong> ${escaparHtml(params.consultorioNombre)}</li>
+        <li><strong>Slug:</strong> ${escaparHtml(params.tenantSlug)}</li>
+        <li><strong>Contacto:</strong> ${escaparHtml(params.contactoNombre)}</li>
+        <li><strong>Correo:</strong> ${escaparHtml(params.contactoCorreo)}</li>
+        <li><strong>Plan:</strong> ${escaparHtml(params.planNombre)}</li>
+        <li><strong>Tamaño del equipo:</strong> ${escaparHtml(params.teamSize)}</li>
+        <li><strong>País:</strong> ${escaparHtml(params.paisCodigo)}</li>
       </ul>
     </div>
   `;

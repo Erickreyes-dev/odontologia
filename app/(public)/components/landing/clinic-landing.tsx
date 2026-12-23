@@ -347,7 +347,7 @@ export function ClinicLanding({ clinic, lang }: { clinic: ClinicLandingData; lan
             {text.made} <span className="font-semibold text-foreground">MediSoftCore</span>
           </p>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 sm:ml-auto">
-            <Link href="/login" className="hover:text-foreground">
+            <Link href={lang === "en" ? "/login?lang=en" : "/login"} className="hover:text-foreground">
               {text.staff}
             </Link>
             <LanguageSwitch lang={lang} />

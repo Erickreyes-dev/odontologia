@@ -16,13 +16,13 @@ const CON_BOTON = 82;
 
 type Bloque = { cita: CitaAgenda; inicio: number; duracion: number; carril: number; carriles: number };
 
-function acomodar(citas: CitaAgenda[], siguienteId: string | undefined): Bloque[] {
+function acomodar(citas: CitaAgenda[], siguientes: Set<string>): Bloque[] {
   const orden = [...citas].sort((a, b) => a.hora.localeCompare(b.hora));
   const bloques = orden.map((cita, i): Bloque => {
     const inicio = aMinutos(cita.hora);
     const proxima = orden.slice(i + 1).find((otra) => aMinutos(otra.hora) > inicio);
     const espacio = proxima ? aMinutos(proxima.hora) - inicio : Infinity;
-    const ideal = cita.id === siguienteId ? CON_BOTON : DURACION;
+    const ideal = siguientes.has(cita.id) ? CON_BOTON : DURACION;
     return { cita, inicio, duracion: Math.max(MINIMO, Math.min(ideal, espacio)), carril: 0, carriles: 1 };
   });
 
@@ -58,9 +58,11 @@ type Props = {
 
 export function VistaDia({ citas, medicos, esHoy, ahora, puedeCrear, onVer, onNueva }: Props) {
   const minutoActual = aMinutos(ahora);
-  const siguiente = esHoy
-    ? citas.find((cita) => cita.estado === "programada" && aMinutos(cita.hora) > minutoActual - DURACION)
-    : undefined;
+  // Varios doctores pueden tener su próxima cita a la misma hora: se destacan todas.
+  const siguientes = useMemo(() => {
+    const pendientes = esHoy ? citas.filter((cita) => cita.estado === "programada" && aMinutos(cita.hora) > minutoActual - DURACION) : [];
+    return new Set(pendientes.filter((cita) => cita.hora === pendientes[0].hora).map((cita) => cita.id));
+  }, [citas, esHoy, minutoActual]);
 
   const columnas = useMemo(() => {
     const conocidos = new Set(medicos.map((medico) => medico.id));
@@ -69,9 +71,9 @@ export function VistaDia({ citas, medicos, esHoy, ahora, puedeCrear, onVer, onNu
     const todos = [...medicos, ...new Map(otros.map((medico) => [medico.id, medico])).values()];
     return todos.map((medico) => ({
       ...medico,
-      bloques: acomodar(citas.filter((cita) => cita.medicoId === medico.id), siguiente?.id),
+      bloques: acomodar(citas.filter((cita) => cita.medicoId === medico.id), siguientes),
     }));
-  }, [citas, medicos, siguiente?.id]);
+  }, [citas, medicos, siguientes]);
 
   const desde = Math.min(8, ...citas.map((cita) => Math.floor(aMinutos(cita.hora) / 60)));
   const hasta = Math.min(24, Math.max(18, ...citas.map((cita) => Math.floor(aMinutos(cita.hora) / 60) + 2)));
@@ -101,7 +103,7 @@ export function VistaDia({ citas, medicos, esHoy, ahora, puedeCrear, onVer, onNu
             {columnas.map((medico) => (
               <Columna key={medico.id} medico={medico} alto={alto} desde={desde} puedeCrear={puedeCrear} onNueva={onNueva}>
                 {medico.bloques.map((bloque) => (
-                  <BloqueCita key={bloque.cita.id} bloque={bloque} top={y(bloque.inicio)} sigue={bloque.cita.id === siguiente?.id} onVer={onVer} />
+                  <BloqueCita key={bloque.cita.id} bloque={bloque} top={y(bloque.inicio)} sigue={siguientes.has(bloque.cita.id)} onVer={onVer} />
                 ))}
               </Columna>
             ))}
@@ -115,7 +117,7 @@ export function VistaDia({ citas, medicos, esHoy, ahora, puedeCrear, onVer, onNu
         </div>
       </div>
 
-      <ListaMovil citas={citas} siguienteId={siguiente?.id} onVer={onVer} />
+      <ListaMovil citas={citas} siguientes={siguientes} onVer={onVer} />
     </>
   );
 }
@@ -186,6 +188,8 @@ function BloqueCita({ bloque, top, sigue, onVer }: { bloque: Bloque; top: number
   const cancelada = cita.estado === "cancelada";
   const baja = duracion < 45;
   const conBotonAbajo = sigue && duracion >= CON_BOTON;
+  // Dos citas comparten el ancho: lo que no cabe se quita antes que tapar el nombre; todo sigue en el panel de la cita.
+  const estrecha = carriles > 1;
   const detalle = [cita.motivo, cita.consultorio].filter(Boolean).join(", ");
 
   return (
@@ -208,8 +212,8 @@ function BloqueCita({ bloque, top, sigue, onVer }: { bloque: Bloque; top: number
         <h3 data-no-auto-translate="true" className={cn("min-w-0 truncate text-sm font-semibold", !baja && "flex-1", cancelada && "font-medium text-muted-foreground line-through")}>
           {cita.paciente}
         </h3>
-        {baja ? <p className={cn("min-w-0 flex-1 truncate text-[13px]", sigue ? "text-slate-300" : "text-muted-foreground")}>{detalle}</p> : null}
-        {sigue && !conBotonAbajo ? (
+        {baja && !estrecha ? <p className={cn("min-w-0 flex-1 truncate text-[13px]", sigue ? "text-slate-300" : "text-muted-foreground")}>{detalle}</p> : null}
+        {estrecha ? null : sigue && !conBotonAbajo ? (
           <Iniciar id={cita.id} className="h-7 px-2.5 text-[13px]" />
         ) : sigue ? (
           <span className="shrink-0 text-xs font-medium text-cyan-300">Sigue</span>
@@ -220,35 +224,37 @@ function BloqueCita({ bloque, top, sigue, onVer }: { bloque: Bloque; top: number
       {!baja ? (
         <p className={cn("pointer-events-none relative truncate text-[13px]", sigue ? "text-slate-300" : "text-muted-foreground")}>{detalle}</p>
       ) : null}
-      {conBotonAbajo ? <Iniciar id={cita.id} className="mt-2 h-8 px-3 text-sm" /> : null}
+      {conBotonAbajo ? <Iniciar id={cita.id} corto={estrecha} className="mt-2 h-8 px-3 text-sm" /> : null}
     </article>
   );
 }
 
-function Iniciar({ id, className }: { id: string; className?: string }) {
+/** `corto` es para cuando dos citas comparten el ancho de la columna. */
+function Iniciar({ id, corto, className }: { id: string; corto?: boolean; className?: string }) {
   return (
     <Link
       href={`/citas/${id}/consulta`}
       prefetch={false}
+      aria-label="Iniciar consulta"
       className={cn(
         "pointer-events-auto relative inline-flex shrink-0 items-center rounded-md bg-cyan-300 font-semibold text-[#062a38] hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
         className,
       )}
     >
-      Iniciar consulta
+      {corto ? "Iniciar" : "Iniciar consulta"}
     </Link>
   );
 }
 
 /** En el celular las columnas no caben: las citas van en una sola lista por hora. */
-function ListaMovil({ citas, siguienteId, onVer }: { citas: CitaAgenda[]; siguienteId?: string; onVer: Props["onVer"] }) {
+function ListaMovil({ citas, siguientes, onVer }: { citas: CitaAgenda[]; siguientes: Set<string>; onVer: Props["onVer"] }) {
   if (citas.length === 0) {
     return <p className="rounded-xl border bg-background px-4 py-10 text-center text-sm text-muted-foreground md:hidden">No hay citas este día.</p>;
   }
   return (
     <ul className="space-y-2 md:hidden">
       {citas.map((cita) => {
-        const sigue = cita.id === siguienteId;
+        const sigue = siguientes.has(cita.id);
         const suave = sigue ? "text-slate-300" : "text-muted-foreground";
         return (
           <li key={cita.id} className={cn("relative rounded-xl border p-3.5", estiloCita(cita.estado, sigue))}>

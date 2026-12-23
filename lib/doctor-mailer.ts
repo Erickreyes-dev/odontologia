@@ -19,5 +19,6 @@ export async function resolveDoctorSenderName(): Promise<string> {
 }
 
 export function buildDoctorFromAddress(doctorName: string): string {
-  return `Dr(a). ${doctorName} <sistema@medisoftcore.com>`;
+  // Entre comillas: sin ellas, el "(a)" se toma como un comentario del correo y se pierde.
+  return `"Dr(a). ${doctorName.replace(/["\\\r\n]/g, "")}" <sistema@medisoftcore.com>`;
 }

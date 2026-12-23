@@ -1,52 +1,42 @@
 "use server";
 
-import { precioDelPeriodo } from "@/lib/precio-paquete";
-import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
-import { asegurarPermisos, crearRolAdministrador } from "@/lib/rol-administrador";
-import { resolveCurrencyByCountry } from "@/lib/country-currency";
-import { buildTenantPublicUrl } from "@/lib/tenant-url";
-import { createSession, type UsuarioSesion } from "@/lib/session";
 import { headers } from "next/headers";
-import { resolveTenantSlugFromHost } from "@/lib/tenant-host";
-import { calculateExpirationDateByPlan, isSubscriptionActive, resolveSubscriptionStatus } from "@/lib/subscription-status";
-import { createPaypalOrderWithContext, getPaypalApprovalLink } from "@/lib/paypal";
+import { crearClinicaDePrueba, diasDePrueba, esquemaDatosClinica, slugLibre, type DatosClinica } from "@/lib/alta-clinica";
+import { resolveCurrencyByCountry } from "@/lib/country-currency";
 import { finalizeSubscriptionPayment } from "@/lib/onboarding-payment";
-import { Prisma } from "@/lib/generated/prisma";
-
-interface GoogleOnboardingInput {
-  credential: string;
-  consultorioNombre: string;
-  teamSize: "1" | "2" | "3-5" | ">5";
-  paisCodigo: string;
-  packageId: string;
-  periodoPlan: "mensual" | "trimestral" | "semestral" | "anual";
-}
+import { createPaypalOrderWithContext, getPaypalApprovalLink } from "@/lib/paypal";
+import { precioDelPeriodo } from "@/lib/precio-paquete";
+import { prisma } from "@/lib/prisma";
+import { iniciarSesionDe } from "@/lib/session";
+import { resolveTenantSlugFromHost } from "@/lib/tenant-host";
+import { buildTenantPublicUrl } from "@/lib/tenant-url";
 
 type OnboardingRegisterResult =
   | { success: true; tenantUrl: string; alreadyExists?: boolean; requiresPayment?: false }
-  | { success: true; requiresPayment: true; approveLink: string; reusedPending?: boolean }
+  | { success: true; requiresPayment: true; approveLink: string }
   | { success: false; error: string };
 
-const usuarioGoogleInclude = Prisma.validator<Prisma.UsuariosDefaultArgs>()({
-  include: {
-    rol: { include: { permisos: { include: { permiso: true } } } },
-    tenant: true,
-  },
-});
+/** Error con un texto pensado para la persona. Los demás se anotan y se muestra un mensaje general. */
+class AvisoAlVisitante extends Error {}
+
+function mensajeDeError(error: unknown, general: string) {
+  if (error instanceof AvisoAlVisitante) return error.message;
+  console.error(general, error);
+  return general;
+}
 
 async function verifyGoogleCredential(credential: string) {
-  const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${credential}`, { cache: "no-store" });
-  if (!response.ok) throw new Error("No se pudo verificar el token de Google");
+  const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`, { cache: "no-store" });
+  if (!response.ok) throw new AvisoAlVisitante("Tu sesión de Google venció. Vuelve a elegir tu cuenta.");
   const tokenInfo = await response.json();
 
-  if (tokenInfo.aud !== process.env.GOOGLE_CLIENT_ID) {
-    throw new Error("Token de Google inválido para esta aplicación");
+  if (!process.env.GOOGLE_CLIENT_ID || tokenInfo.aud !== process.env.GOOGLE_CLIENT_ID) {
+    throw new AvisoAlVisitante("No pudimos confirmar tu cuenta de Google. Vuelve a elegirla.");
   }
-
   if (tokenInfo.email_verified !== "true") {
-    throw new Error("Tu cuenta de Google debe tener email verificado");
+    throw new AvisoAlVisitante("Tu cuenta de Google debe tener el correo confirmado.");
   }
 
   return {
@@ -54,17 +44,6 @@ async function verifyGoogleCredential(credential: string) {
     name: String(tokenInfo.name ?? tokenInfo.email.split("@")[0]),
     sub: String(tokenInfo.sub),
   };
-}
-
-function normalizeSlug(input: string) {
-  return input
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[^a-z0-9\s-]/g, "")
-    .trim()
-    .replace(/\s+/g, "-")
-    .slice(0, 50);
 }
 
 function getPublicOnboardingReturnBaseUrl() {
@@ -135,10 +114,6 @@ async function preparePendingCheckout(params: {
   return approveLink;
 }
 
-function usernameFromEmail(email: string) {
-  return email.split("@")[0].slice(0, 50);
-}
-
 async function findGoogleUserByEmail(email: string) {
   return prisma.usuarios.findFirst({
     where: {
@@ -153,9 +128,7 @@ async function findGoogleUserByEmail(email: string) {
     orderBy: {
       createAt: "asc",
     },
-    include: {
-      ...usuarioGoogleInclude.include,
-    },
+    select: { id: true, tenant: { select: { slug: true } } },
   });
 }
 
@@ -178,346 +151,120 @@ async function findUserForTenantGoogleLogin(email: string, tenantSlug?: string |
         { Empleados: { correo: email } },
       ],
     },
-    include: {
-      ...usuarioGoogleInclude.include,
-    },
+    select: { id: true, tenant: { select: { slug: true } } },
   });
 }
 
-export async function registerTenantWithGoogle(input: GoogleOnboardingInput): Promise<OnboardingRegisterResult> {
+export async function registerTenantWithGoogle(input: DatosClinica & { credential: string }): Promise<OnboardingRegisterResult> {
   try {
-    if (!input.credential) return { success: false, error: "Debes autenticar con Google para continuar" };
-
+    if (!input.credential) return { success: false, error: "Elige tu cuenta de Google para continuar" };
     const identity = await verifyGoogleCredential(input.credential);
-    const existingGoogleUser = await findGoogleUserByEmail(identity.email);
-    if (existingGoogleUser?.tenant && existingGoogleUser.tenantId) {
-      const subscriptionStatus = resolveSubscriptionStatus({
-        tenantActivo: existingGoogleUser.tenant.activo,
-        trialEndsAt: existingGoogleUser.tenant.trialEndsAt,
-        fechaExpiracion: existingGoogleUser.tenant.fechaExpiracion,
-        proximoPago: existingGoogleUser.tenant.proximoPago,
+
+    const cuenta = await findGoogleUserByEmail(identity.email);
+    if (cuenta?.tenant) {
+      await iniciarSesionDe(cuenta.id);
+      return { success: true, tenantUrl: buildTenantPublicUrl(cuenta.tenant.slug), alreadyExists: true };
+    }
+
+    const revisados = esquemaDatosClinica.safeParse(input);
+    if (!revisados.success) return { success: false, error: revisados.error.issues[0]?.message ?? "Revisa los datos" };
+    const datos = revisados.data;
+
+    const paquete = await prisma.paquete.findFirst({ where: { id: datos.packageId, activo: true } });
+    if (!paquete) return { success: false, error: "Ese plan ya no está disponible. Elige otro." };
+
+    if (diasDePrueba(paquete)) {
+      const { clinica, usuario } = await crearClinicaDePrueba({
+        datos,
+        paquete,
+        contacto: { nombre: identity.name, correo: identity.email },
+        // Nadie conoce esta contraseña: se entra con Google, o se crea una con "Olvidé mi contraseña".
+        contrasena: await bcrypt.hash(randomUUID(), 10),
+        proveedor: "google",
       });
-      const payload: UsuarioSesion = {
-        IdUser: existingGoogleUser.id,
-        User: existingGoogleUser.usuario,
-        Rol: existingGoogleUser.rol.nombre,
-        IdRol: existingGoogleUser.rol_id,
-        IdEmpleado: existingGoogleUser.empleado_id,
-        Permiso: existingGoogleUser.rol.permisos.map((rp) => rp.permiso.nombre),
-        DebeCambiar: Boolean(existingGoogleUser.DebeCambiarPassword),
-        Puesto: "",
-        PuestoId: "",
-        TenantId: existingGoogleUser.tenantId,
-        TenantSlug: existingGoogleUser.tenant.slug,
-        TenantNombre: existingGoogleUser.tenant.nombre,
-        SuscripcionActiva: isSubscriptionActive(subscriptionStatus),
-        SubscriptionStatus: subscriptionStatus,
-        TenantActivo: Boolean(existingGoogleUser.tenant.activo),
-        TrialEndsAt: existingGoogleUser.tenant.trialEndsAt?.toISOString() ?? null,
-        ProximoPago: existingGoogleUser.tenant.proximoPago?.toISOString() ?? null,
-        iss: "odontologia-saas",
-        aud: "odontologia-clients",
-      };
-
-      await createSession(payload);
-      return { success: true, tenantUrl: buildTenantPublicUrl(existingGoogleUser.tenant.slug), alreadyExists: true };
+      await iniciarSesionDe(usuario.id);
+      return { success: true, tenantUrl: buildTenantPublicUrl(clinica.slug) };
     }
-    if (!input.packageId) return { success: false, error: "Selecciona un paquete para continuar" };
 
-    const selectedPackage = await prisma.paquete.findFirst({ where: { id: input.packageId, activo: true } });
-    if (!selectedPackage) {
-      return { success: false, error: "El paquete seleccionado ya no está disponible" };
-    }
-    const trialConfigActivo = Boolean(selectedPackage.trialActivo);
-    const trialConfigDias = Math.max(0, Number(selectedPackage.trialDias ?? 0));
-    const canProvisionWithoutPayment = trialConfigActivo && trialConfigDias > 0;
-    const effectivePeriodoPlan = canProvisionWithoutPayment ? "mensual" : input.periodoPlan;
-    const existingPendingTenant = await prisma.tenant.findFirst({
-      where: {
-        contactoCorreo: identity.email,
-        authProvider: "google",
-        activo: false,
-        estado: "pendiente_pago",
-      },
-      include: {
-        usuarios: { select: { id: true }, take: 1 },
-      },
+    // Con pago previo, la clínica queda reservada y sin acceso hasta que PayPal confirme.
+    const pendiente = await prisma.tenant.findFirst({
+      where: { contactoCorreo: identity.email, authProvider: "google", activo: false, estado: "pendiente_pago", usuarios: { none: {} } },
       orderBy: { createAt: "desc" },
+      select: { id: true },
     });
-
-    const consultorioNombre = input.consultorioNombre.trim();
-    if (consultorioNombre.length < 3) {
-      return { success: false, error: "El nombre del consultorio es obligatorio" };
-    }
-
-    let slug = existingPendingTenant?.slug ?? "";
-    if (!slug) {
-      const slugBase = normalizeSlug(consultorioNombre);
-      slug = slugBase;
-      let attempt = 1;
-      while (await prisma.tenant.findUnique({ where: { slug } })) {
-        slug = `${slugBase}-${attempt}`;
-        attempt += 1;
-      }
-    }
-
-    const currency = resolveCurrencyByCountry(input.paisCodigo);
-    const tempPassword = await bcrypt.hash(`${identity.sub}-${Date.now()}`, 10);
-
-    if (!canProvisionWithoutPayment) {
-      const monto = precioDelPeriodo(selectedPackage, input.periodoPlan);
-      const reusedPending = Boolean(existingPendingTenant && existingPendingTenant.usuarios.length === 0);
-      const tenantPendingId = reusedPending
-        ? existingPendingTenant!.id
-        : randomUUID();
-
-      if (reusedPending) {
-        await prisma.tenant.update({
-          where: { id: tenantPendingId },
-          data: {
-            nombre: consultorioNombre,
-            plan: selectedPackage.nombre,
-            paqueteId: selectedPackage.id,
-            maxUsuarios: selectedPackage.maxUsuarios,
-            periodoPlan: input.periodoPlan,
-            contactoNombre: identity.name,
-            contactoCorreo: identity.email,
-            teamSize: input.teamSize,
-            paisCodigo: input.paisCodigo,
-            monedaCodigo: currency.currency,
-            proximoPago: null,
-            trialEndsAt: null,
-            fechaExpiracion: null,
-            estado: "pendiente_pago",
-            activo: false,
-          },
-        });
-      } else {
-        await prisma.tenant.create({
-          data: {
-            id: tenantPendingId,
-            nombre: consultorioNombre,
-            slug,
-            plan: selectedPackage.nombre,
-            paqueteId: selectedPackage.id,
-            maxUsuarios: selectedPackage.maxUsuarios,
-            periodoPlan: input.periodoPlan,
-            proximoPago: null,
-            contactoNombre: identity.name,
-            contactoCorreo: identity.email,
-            authProvider: "google",
-            teamSize: input.teamSize,
-            paisCodigo: input.paisCodigo,
-            monedaCodigo: currency.currency,
-            trialEndsAt: null,
-            fechaExpiracion: null,
-            estado: "pendiente_pago",
-            activo: false,
-          },
-        });
-      }
-
-      const approveLink = await preparePendingCheckout({
-        tenantId: tenantPendingId,
-        paqueteId: selectedPackage.id,
-        periodoPlan: input.periodoPlan,
-        packageName: selectedPackage.nombre,
-        amount: monto,
-        payerName: identity.name,
-        payerEmail: identity.email,
-        paisCodigo: input.paisCodigo,
-      });
-
-      return { success: true, requiresPayment: true, approveLink, reusedPending };
-    }
-
-    const permisoIds = await asegurarPermisos();
-    const result = await prisma.$transaction(async (tx) => {
-      const trialEndsAt = trialConfigActivo && trialConfigDias > 0
-        ? new Date(Date.now() + trialConfigDias * 24 * 60 * 60 * 1000)
-        : null;
-
-      const tenant = await tx.tenant.create({
-        data: {
-          id: randomUUID(),
-          nombre: consultorioNombre,
-          slug,
-          plan: selectedPackage.nombre,
-          paqueteId: selectedPackage.id,
-          maxUsuarios: selectedPackage.maxUsuarios,
-          periodoPlan: effectivePeriodoPlan,
-          proximoPago: trialEndsAt ?? calculateExpirationDateByPlan(effectivePeriodoPlan),
-          contactoNombre: identity.name,
-          contactoCorreo: identity.email,
-          authProvider: "google",
-          teamSize: input.teamSize,
-          paisCodigo: input.paisCodigo,
-          monedaCodigo: currency.currency,
-          trialEndsAt,
-          fechaExpiracion: trialEndsAt ?? calculateExpirationDateByPlan(effectivePeriodoPlan),
-          estado: "vigente",
-          activo: true,
-        },
-      });
-
-      const adminRole = await crearRolAdministrador(tx, tenant.id, permisoIds);
-
-      const baseUser = usernameFromEmail(identity.email);
-      let usuario = baseUser;
-      let usernameAttempt = 1;
-      while (await tx.usuarios.findUnique({ where: { tenantId_usuario: { tenantId: tenant.id, usuario } } })) {
-        usuario = `${baseUser}${usernameAttempt}`.slice(0, 50);
-        usernameAttempt += 1;
-      }
-
-      const user = await tx.usuarios.create({
-        data: {
-          id: randomUUID(),
-          tenantId: tenant.id,
-          usuario,
-          correo: identity.email,
-          contrasena: tempPassword,
-          empleado_id: null,
-          rol_id: adminRole.id,
-          activo: true,
-          DebeCambiarPassword: false,
-        },
-      });
-
-      return { tenant, user, adminRole };
-    });
-
-    const payload: UsuarioSesion = {
-      IdUser: result.user.id,
-      User: result.user.usuario,
-      Rol: result.adminRole.nombre,
-      IdRol: result.adminRole.id,
-      IdEmpleado: null,
-      Permiso: [],
-      DebeCambiar: false,
-      Puesto: "",
-      PuestoId: "",
-      TenantId: result.tenant.id,
-      TenantSlug: result.tenant.slug,
-      TenantNombre: result.tenant.nombre,
-      SuscripcionActiva: true,
-      SubscriptionStatus: "vigente",
-      TenantActivo: Boolean(result.tenant.activo),
-      TrialEndsAt: result.tenant.trialEndsAt?.toISOString() ?? null,
-      ProximoPago: result.tenant.proximoPago?.toISOString() ?? null,
-      iss: "odontologia-saas",
-      aud: "odontologia-clients",
+    const reserva = {
+      nombre: datos.consultorioNombre,
+      plan: paquete.nombre,
+      paqueteId: paquete.id,
+      maxUsuarios: paquete.maxUsuarios,
+      periodoPlan: datos.periodoPlan,
+      contactoNombre: identity.name.slice(0, 120),
+      contactoCorreo: identity.email,
+      teamSize: datos.teamSize,
+      paisCodigo: datos.paisCodigo,
+      monedaCodigo: resolveCurrencyByCountry(datos.paisCodigo).currency,
+      proximoPago: null,
+      trialEndsAt: null,
+      fechaExpiracion: null,
+      estado: "pendiente_pago",
+      activo: false,
     };
+    const tenantId = pendiente?.id ?? randomUUID();
+    if (pendiente) await prisma.tenant.update({ where: { id: tenantId }, data: reserva });
+    else await prisma.tenant.create({ data: { ...reserva, id: tenantId, slug: await slugLibre(datos.consultorioNombre), authProvider: "google" } });
 
-    await createSession(payload);
-
-    return { success: true, tenantUrl: buildTenantPublicUrl(result.tenant.slug) };
+    const approveLink = await preparePendingCheckout({
+      tenantId,
+      paqueteId: paquete.id,
+      periodoPlan: datos.periodoPlan,
+      packageName: paquete.nombre,
+      amount: precioDelPeriodo(paquete, datos.periodoPlan),
+      payerName: identity.name,
+      payerEmail: identity.email,
+      paisCodigo: datos.paisCodigo,
+    });
+    return { success: true, requiresPayment: true, approveLink };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "No se pudo completar el registro" };
+    return { success: false, error: mensajeDeError(error, "No pudimos crear la clínica. Intenta de nuevo en un momento.") };
   }
 }
 
-export async function loginGoogleExistingTenant(credential: string): Promise<{ success: true; exists: boolean; tenantUrl?: string } | { success: false; error: string }> {
+export async function loginGoogleExistingTenant(credential: string, slugPreferido?: string): Promise<{ success: true; exists: boolean; tenantUrl?: string } | { success: false; error: string }> {
   try {
-    if (!credential) return { success: false, error: "Credencial inválida" };
+    if (!credential) return { success: false, error: "Elige tu cuenta de Google para continuar" };
     const identity = await verifyGoogleCredential(credential);
-    const tenantSlug = await resolveTenantSlugForGoogle();
-    const existingGoogleUser = (await findUserForTenantGoogleLogin(identity.email, tenantSlug)) ?? (await findGoogleUserByEmail(identity.email));
+    const cuenta = (await findUserForTenantGoogleLogin(identity.email, slugPreferido || (await resolveTenantSlugForGoogle()))) ?? (await findGoogleUserByEmail(identity.email));
+    if (!cuenta?.tenant) return { success: true, exists: false };
 
-    if (!existingGoogleUser?.tenant || !existingGoogleUser.tenantId) {
-      return { success: true, exists: false };
-    }
-
-    const subscriptionStatus = resolveSubscriptionStatus({
-      tenantActivo: existingGoogleUser.tenant.activo,
-      trialEndsAt: existingGoogleUser.tenant.trialEndsAt,
-      fechaExpiracion: existingGoogleUser.tenant.fechaExpiracion,
-      proximoPago: existingGoogleUser.tenant.proximoPago,
-    });
-    const payload: UsuarioSesion = {
-      IdUser: existingGoogleUser.id,
-      User: existingGoogleUser.usuario,
-      Rol: existingGoogleUser.rol.nombre,
-      IdRol: existingGoogleUser.rol_id,
-      IdEmpleado: existingGoogleUser.empleado_id,
-      Permiso: existingGoogleUser.rol.permisos.map((rp) => rp.permiso.nombre),
-      DebeCambiar: Boolean(existingGoogleUser.DebeCambiarPassword),
-      Puesto: "",
-      PuestoId: "",
-      TenantId: existingGoogleUser.tenantId,
-      TenantSlug: existingGoogleUser.tenant.slug,
-      TenantNombre: existingGoogleUser.tenant.nombre,
-      SuscripcionActiva: isSubscriptionActive(subscriptionStatus),
-      SubscriptionStatus: subscriptionStatus,
-      TenantActivo: Boolean(existingGoogleUser.tenant.activo),
-      TrialEndsAt: existingGoogleUser.tenant.trialEndsAt?.toISOString() ?? null,
-      ProximoPago: existingGoogleUser.tenant.proximoPago?.toISOString() ?? null,
-      iss: "odontologia-saas",
-      aud: "odontologia-clients",
-    };
-
-    await createSession(payload);
-    return { success: true, exists: true, tenantUrl: buildTenantPublicUrl(existingGoogleUser.tenant.slug) };
+    await iniciarSesionDe(cuenta.id);
+    return { success: true, exists: true, tenantUrl: buildTenantPublicUrl(cuenta.tenant.slug) };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "No se pudo validar tu cuenta" };
+    return { success: false, error: mensajeDeError(error, "No pudimos validar tu cuenta de Google. Intenta de nuevo.") };
   }
 }
 
 export async function finalizeGoogleOnboardingPayment(orderId: string, credential: string): Promise<{ success: true; tenantUrl: string } | { success: false; error: string }> {
   try {
-    if (!orderId) return { success: false, error: "Orden de PayPal inválida" };
-    if (!credential) return { success: false, error: "Debes confirmar tu cuenta Google para finalizar la activación" };
+    if (!orderId) return { success: false, error: "No encontramos el pago. Vuelve a intentarlo desde el plan." };
+    if (!credential) return { success: false, error: "Elige tu cuenta de Google para terminar de activar la clínica" };
 
     const identity = await verifyGoogleCredential(credential);
     const provisioning = await finalizeSubscriptionPayment(orderId);
-    if (!provisioning.success || !provisioning.tenantId || !provisioning.userId || !provisioning.tenantSlug) {
-      return { success: false, error: provisioning.error ?? "No se pudo provisionar la suscripción" };
+    if (!provisioning.success || !provisioning.userId) {
+      return { success: false, error: provisioning.error ?? "No pudimos activar la clínica. Escríbenos y lo revisamos." };
     }
 
-    const user = await prisma.usuarios.findUnique({
+    const cuenta = await prisma.usuarios.findUnique({
       where: { id: provisioning.userId },
-      include: {
-        ...usuarioGoogleInclude.include,
-      },
+      select: { id: true, correo: true, tenant: { select: { slug: true } } },
     });
-
-    if (!user?.tenant || !user.tenantId) return { success: false, error: "No se encontró el usuario administrador del tenant" };
-    const correoUsuario = user.correo?.toLowerCase();
-    if (!correoUsuario || correoUsuario !== identity.email.toLowerCase()) {
-      return { success: false, error: "La cuenta de Google no coincide con la pre-suscripción pagada" };
+    if (!cuenta?.tenant || cuenta.correo?.toLowerCase() !== identity.email) {
+      return { success: false, error: "Este pago se hizo con otra cuenta de Google. Elige la misma con la que empezaste." };
     }
 
-    const subscriptionStatus = resolveSubscriptionStatus({
-      tenantActivo: user.tenant.activo,
-      trialEndsAt: user.tenant.trialEndsAt,
-      fechaExpiracion: user.tenant.fechaExpiracion,
-      proximoPago: user.tenant.proximoPago,
-    });
-    const payload: UsuarioSesion = {
-      IdUser: user.id,
-      User: user.usuario,
-      Rol: user.rol.nombre,
-      IdRol: user.rol_id,
-      IdEmpleado: user.empleado_id,
-      Permiso: user.rol.permisos.map((rp) => rp.permiso.nombre),
-      DebeCambiar: Boolean(user.DebeCambiarPassword),
-      Puesto: "",
-      PuestoId: "",
-      TenantId: user.tenantId,
-      TenantSlug: user.tenant.slug,
-      TenantNombre: user.tenant.nombre,
-      SuscripcionActiva: isSubscriptionActive(subscriptionStatus),
-      SubscriptionStatus: subscriptionStatus,
-      TenantActivo: Boolean(user.tenant.activo),
-      TrialEndsAt: user.tenant.trialEndsAt?.toISOString() ?? null,
-      ProximoPago: user.tenant.proximoPago?.toISOString() ?? null,
-      iss: "odontologia-saas",
-      aud: "odontologia-clients",
-    };
-
-    await createSession(payload);
-    return { success: true, tenantUrl: buildTenantPublicUrl(user.tenant.slug) };
+    await iniciarSesionDe(cuenta.id);
+    return { success: true, tenantUrl: buildTenantPublicUrl(cuenta.tenant.slug) };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "No se pudo finalizar la activación de la clínica" };
+    return { success: false, error: mensajeDeError(error, "No pudimos terminar de activar la clínica. Si ya pagaste, escríbenos y lo resolvemos.") };
   }
 }

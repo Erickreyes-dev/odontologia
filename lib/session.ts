@@ -166,6 +166,23 @@ export async function createSession(payload: UsuarioSesion) {
   await writeSessionCookie(await encrypt(payload), new Date(Date.now() + SESSION_DURATION_MS));
 }
 
+/** Abre la sesión de una persona que ya demostró quién es. Los datos salen siempre de la base. */
+export async function iniciarSesionDe(idUsuario: string) {
+  const acceso = await leerAcceso(idUsuario);
+  if (!acceso) throw new Error("La cuenta o la clínica está desactivada.");
+  const sesion: UsuarioSesion = {
+    ...acceso.datos,
+    IdUser: idUsuario,
+    TenantId: acceso.datos.TenantId,
+    Puesto: "",
+    PuestoId: "",
+    Huella: acceso.huella,
+    iss: "odontologia-saas",
+    aud: "odontologia-clients",
+  };
+  await writeSessionCookie(await encrypt(sesion), new Date(Date.now() + SESSION_DURATION_MS));
+}
+
 export async function clearSession() {
   await writeSessionCookie("", new Date(0));
 }

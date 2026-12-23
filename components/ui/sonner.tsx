@@ -12,6 +12,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      // En la esquina quedaban bajo el cursor al guardar: no se iban y tapaban los botones de la última fila.
+      position="bottom-center"
       toastOptions={{
         classNames: {
           toast:

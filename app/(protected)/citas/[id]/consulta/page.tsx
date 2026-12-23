@@ -34,7 +34,7 @@ export default async function ConsultaPage({ params }: ConsultaPageProps) {
     getProductosActivos(),
     cita.paciente?.id ? getSeguimientosPendientes(cita.paciente.id) : [],
     cita.paciente?.id ? getFinanciamientosPorPaciente(cita.paciente.id) : [],
-    getPromocionesActivas(),
+    getPromocionesActivas(consulta?.promocionId),
     consulta?.id ? getArchivosConsulta(consulta.id) : [],
     consulta?.id ? getOrdenActivaConsulta(consulta.id) : null,
   ]);

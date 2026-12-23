@@ -112,6 +112,7 @@ function Contenido({ cita, puedeEditar, onClose, onEditar }: { cita: CitaAgenda;
         <div><dt>Motivo</dt><dd>{cita.motivo || "Sin motivo"}</dd></div>
         <div><dt>Atiende</dt><dd data-no-auto-translate="true">{cita.medico}</dd></div>
         <div><dt>Consultorio</dt><dd>{cita.consultorio}</dd></div>
+        {cita.recordatorio ? <div><dt>Recordatorio</dt><dd>Enviado por correo el {textoDia(cita.recordatorio, "d 'de' MMMM")}</dd></div> : null}
         {cita.telefono ? <div><dt>Teléfono</dt><dd><a className="hover:underline" href={`tel:${cita.telefono.replace(/[^\d+]/g, "")}`}>{cita.telefono}</a></dd></div> : null}
         {cita.observacion ? <div><dt>Observaciones</dt><dd className="whitespace-pre-line">{cita.observacion}</dd></div> : null}
       </dl>

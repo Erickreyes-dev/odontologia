@@ -1,249 +1,173 @@
 "use client";
 
-import { useState, useEffect, useTransition } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Separator } from "@/components/ui/separator";
-import { Eye, EyeOff } from "lucide-react";
-import { toast } from "sonner";
-
-import { getSession, login } from "../../../auth";
-import ForgotPasswordForm from "./forworgot";
-import { schemaSignIn, TSchemaSignIn } from "@/lib/shemas";
-import GoogleOnboardingButton from "./google-onboarding-button";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { useForm } from "react-hook-form";
 
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
+import { getSession, login } from "@/auth";
+import { Button } from "@/components/ui/button";
+import type { Locale } from "@/lib/i18n/translations";
+import { schemaSignIn, type TSchemaSignIn } from "@/lib/shemas";
+import { loginGoogleExistingTenant } from "../google-onboarding/actions";
+import { BotonGoogle, hayGoogle } from "./acceso/boton-google";
+import { Campo, CampoClave, Separador } from "./acceso/campo";
+import { errorEnIdioma, textosAcceso } from "./acceso/textos";
+import ForgotPasswordForm from "./forworgot";
 
-function getTenantSlugFromBrowserHost(): string {
-  const host = window.location.hostname.toLowerCase();
-  const labels = host.split(".").filter(Boolean);
+const titulo = "text-balance font-[family-name:var(--font-landing)] text-3xl font-semibold leading-tight tracking-tight";
 
-  if (labels.length >= 3) return labels[0];
-  if (labels.length === 2 && LOCAL_HOSTS.has(labels[1])) return labels[0];
-
-  return "";
-}
-
-function resolveSafeInternalRedirect(target: string | null | undefined): string {
-  if (!target) return "/dashboard";
-  if (target.startsWith("/") && !target.startsWith("//")) return target;
-
+/** Solo rutas de este sitio: un enlace ajeno en la dirección no debe llevar a otra página después de entrar. */
+function rutaInterna(destino: string): string {
+  if (destino.startsWith("/") && !destino.startsWith("//") && !destino.startsWith("/\\")) return destino;
   try {
-    const parsed = new URL(target);
-    if (typeof window !== "undefined" && parsed.origin === window.location.origin) {
-      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-    }
+    const url = new URL(destino);
+    if (url.origin === window.location.origin) return `${url.pathname}${url.search}${url.hash}`;
   } catch {
-    return "/dashboard";
+    // No es una dirección válida.
   }
-
   return "/dashboard";
 }
 
-export default function Login() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const [isPending, startTransition] = useTransition();
-  const [showPassword, setShowPassword] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const [open, setOpen] = useState(false);
+type Props = {
+  lang: Locale;
+  /** Clínica de la dirección visitada; sin ella se entra con el correo o escribiendo la clínica. */
+  slug: string | null;
+  slugSugerido: string;
+  destino: string;
+  dominio: string;
+  accesoDelSitio: string;
+};
 
-  const redirectTo = resolveSafeInternalRedirect(
-    searchParams.get("redirect") ?? searchParams.get("callbackUrl") ?? "/dashboard",
+export default function Login({ lang, slug, slugSugerido, destino, dominio, accesoDelSitio }: Props) {
+  const t = textosAcceso[lang];
+  const router = useRouter();
+  const [pendiente, startTransition] = useTransition();
+  const [recuperando, setRecuperando] = useState(false);
+  const [errorGoogle, setErrorGoogle] = useState<string | null>(null);
+
+  const form = useForm<TSchemaSignIn>({
+    resolver: zodResolver(schemaSignIn),
+    defaultValues: { tenantSlug: slug ?? slugSugerido, usuario: "", contrasena: "" },
+  });
+  const { errors } = form.formState;
+  const error = (mensaje?: string) => (mensaje ? errorEnIdioma(mensaje, lang) : undefined);
+
+  const entrar = form.handleSubmit((valores) =>
+    startTransition(async () => {
+      try {
+        const respuesta = await login(valores, rutaInterna(destino));
+        if (respuesta.error) {
+          const deClinica = !slug && respuesta.error.includes("dirección de");
+          form.setError(deClinica ? "tenantSlug" : "contrasena", { message: respuesta.error }, { shouldFocus: true });
+          return;
+        }
+        const sesion = await getSession();
+        router.replace(sesion?.DebeCambiar ? "/reset-password" : rutaInterna(respuesta.redirect ?? destino));
+      } catch {
+        form.setError("contrasena", { message: t.registro.sinConexion });
+      }
+    }),
   );
 
-  const form = useForm<z.infer<typeof schemaSignIn>>({
-    resolver: zodResolver(schemaSignIn),
-    defaultValues: {
-      tenantSlug: "",
-      usuario: "",
-      contrasena: "",
-    },
-  });
-
-  const [tenantSlugFromHost, setTenantSlugFromHost] = useState("");
-
-  useEffect(() => {
-    setMounted(true);
-    const slug = getTenantSlugFromBrowserHost();
-    const tenantSlugFromQuery = (searchParams.get("tenantSlug") || "").trim().toLowerCase();
-
-    if (slug) {
-      setTenantSlugFromHost(slug);
-      form.setValue("tenantSlug", slug, { shouldValidate: true });
-    } else if (tenantSlugFromQuery) {
-      form.setValue("tenantSlug", tenantSlugFromQuery, { shouldValidate: true });
-    }
-  }, [form, searchParams]);
-
-  const onSubmit = (values: TSchemaSignIn) => {
+  const conGoogle = (credencial: string) =>
     startTransition(async () => {
-      const response = await login(values, redirectTo);
-      if (response.error) {
-        form.setError("contrasena", { message: response.error });
-        return;
-      }
-
-      const session = await getSession();
-      if (session?.DebeCambiar) {
-        router.replace("/reset-password");
-      } else {
-        router.replace(resolveSafeInternalRedirect(response.redirect ?? redirectTo));
+      setErrorGoogle(null);
+      try {
+        const resultado = await loginGoogleExistingTenant(credencial, slugSugerido);
+        if (!resultado.success) return setErrorGoogle(resultado.error);
+        if (resultado.exists) return router.replace(rutaInterna(destino));
+        // Cuenta nueva: sigue en el registro con la cuenta ya elegida.
+        window.sessionStorage.setItem("registro_google", credencial);
+        router.push(lang === "en" ? "/registro-clinica?lang=en" : "/registro-clinica");
+      } catch {
+        setErrorGoogle(t.registro.sinConexion);
       }
     });
-  };
 
-  if (!mounted) return null;
+  if (recuperando) {
+    return <ForgotPasswordForm lang={lang} conUsuario={Boolean(slug)} onVolver={() => setRecuperando(false)} />;
+  }
 
   return (
     <>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="min-w-0 space-y-5 overflow-x-hidden">
-        <section className="space-y-3 rounded-xl border border-cyan-500/40 bg-cyan-500/10 p-4">
-          <p className="text-center text-sm font-semibold text-cyan-200">Acceso rápido</p>
-          <h3 className="text-center text-base font-bold text-white">Iniciar sesión solo con Google</h3>
-          <p className="text-center text-xs text-slate-300">
-            Este botón es exclusivamente para autenticación con cuenta de Google.
-          </p>
-          <GoogleOnboardingButton />
-        </section>
+      <h1 className={titulo}>{t.entrar.titulo}</h1>
+      <p className="mt-2 text-muted-foreground">{slug ? t.entrar.enClinica : t.entrar.enSitio}</p>
 
-        <div className="min-w-0 space-y-3">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <Separator className="bg-slate-700" />
-            <p className="text-center text-[11px] uppercase tracking-[0.12em] text-slate-400 sm:whitespace-nowrap sm:text-xs sm:tracking-[0.2em]">
-              o con usuario
-            </p>
-            <Separator className="bg-slate-700" />
-          </div>
-          <p className="text-center text-xs text-slate-400">
-            Usa tu clínica, usuario y contraseña si no deseas autenticarte con Google.
-          </p>
-        </div>
-
-        <Controller
-          name="tenantSlug"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid}>
-              <FieldLabel htmlFor={field.name} className="text-slate-200">
-                Clínica
-              </FieldLabel>
-              <Input
-                {...field}
-                id={field.name}
-                aria-invalid={fieldState.invalid}
-                type="text"
-                placeholder="slug de tu clínica"
-                disabled={isPending || Boolean(tenantSlugFromHost)}
-                autoComplete="organization"
-                className="h-11 w-full min-w-0 rounded-xl border-slate-600 bg-slate-800/80 text-slate-100 placeholder:text-slate-400 focus-visible:border-cyan-400 focus-visible:ring-cyan-400/40"
-              />
-              <FieldDescription className="break-all text-xs text-slate-400">
-                {tenantSlugFromHost
-                  ? `Se detectó automáticamente desde el subdominio: ${tenantSlugFromHost}`
-                  : "Identificador de la clínica (tenant). Si accedes por subdominio no es necesario ingresarlo."}
-              </FieldDescription>
-              {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-            </Field>
-          )}
+      <form onSubmit={entrar} noValidate className="mt-7 space-y-5">
+        <Campo
+          {...form.register("usuario")}
+          etiqueta={t.entrar.correoOUsuario}
+          error={error(errors.usuario?.message)}
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          disabled={pendiente}
         />
-
-        <Controller
-          name="usuario"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid}>
-              <FieldLabel htmlFor={field.name} className="text-slate-200">
-                Usuario
-              </FieldLabel>
-              <Input
-                {...field}
-                id={field.name}
-                aria-invalid={fieldState.invalid}
-                type="text"
-                placeholder="Ingresa tu usuario"
-                disabled={isPending}
-                autoComplete="username"
-                className="h-11 w-full min-w-0 rounded-xl border-slate-600 bg-slate-800/80 text-slate-100 placeholder:text-slate-400 focus-visible:border-cyan-400 focus-visible:ring-cyan-400/40"
-              />
-              <FieldDescription className="text-xs text-slate-400">Agrega su nombre de usuario.</FieldDescription>
-              {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-            </Field>
-          )}
+        <CampoClave
+          {...form.register("contrasena")}
+          etiqueta={t.entrar.contrasena}
+          error={error(errors.contrasena?.message)}
+          autoComplete="current-password"
+          disabled={pendiente}
+          textos={t.entrar}
         />
-
-        <Controller
-          name="contrasena"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid} className="relative mb-4">
-              <FieldLabel htmlFor={field.name} className="text-slate-200">
-                Contraseña
-              </FieldLabel>
-              <div className="relative">
-                <Input
-                  {...field}
-                  id={field.name}
-                  type={showPassword ? "text" : "password"}
-                  placeholder="*******"
-                  disabled={isPending}
-                  className="h-11 w-full min-w-0 rounded-xl border-slate-600 bg-slate-800/80 pr-10 text-slate-100 placeholder:text-slate-400 focus-visible:border-cyan-400 focus-visible:ring-cyan-400/40"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-3 flex items-center text-slate-400 transition hover:text-cyan-200"
-                >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-              <FieldDescription className="text-xs text-slate-400">Agrega tu contraseña.</FieldDescription>
-              {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-            </Field>
-          )}
-        />
-
-        <Button
-          type="submit"
-          disabled={isPending}
-          className="h-11 w-full rounded-xl bg-cyan-500 font-semibold text-slate-950 transition hover:bg-cyan-400"
+        {slug ? null : (
+          <Campo
+            {...form.register("tenantSlug")}
+            etiqueta={t.entrar.clinica}
+            ayuda={t.entrar.clinicaAyuda}
+            error={error(errors.tenantSlug?.message)}
+            sufijo={`.${dominio}`}
+            autoComplete="organization"
+            autoCapitalize="none"
+            spellCheck={false}
+            disabled={pendiente}
+          />
+        )}
+        <Button type="submit" variant="brand" disabled={pendiente} className="h-11 w-full text-[15px]">
+          {pendiente ? t.entrar.entrando : t.entrar.boton}
+        </Button>
+        <button
+          type="button"
+          onClick={() => setRecuperando(true)}
+          className="mx-auto block rounded px-2 py-1 text-sm font-medium text-cyan-800 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-600 dark:text-cyan-300"
         >
-          {isPending ? "Iniciando..." : "Iniciar sesión"}
-        </Button>
-
-        <Link href="/registro-clinica" className="block break-words text-center text-sm font-medium text-cyan-300 hover:underline">
-          Crear cuenta con Google o correo
-        </Link>
-        <Button variant="link" type="button" onClick={() => setOpen(true)} className="mx-auto block text-slate-300">
-          ¿Olvidaste tu contraseña?
-        </Button>
+          {t.entrar.olvide}
+        </button>
       </form>
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Recuperar contraseña</DialogTitle>
-            <DialogDescription>
-              Escribe tu correo y te enviaremos un enlace para crear una contraseña nueva.
-            </DialogDescription>
-          </DialogHeader>
-          <ForgotPasswordForm
-            onCancel={() => setOpen(false)}
-            onSuccess={() => {
-              setOpen(false);
-              toast.success("Si los datos coinciden con una cuenta, el enlace llegará a su correo en unos minutos.");
-            }}
-          />
-        </DialogContent>
-      </Dialog>
+      {hayGoogle ? (
+        <div className="mt-6 space-y-5">
+          <Separador>{t.entrar.o}</Separador>
+          {slug ? (
+            // Google solo acepta la dirección principal del sitio, así que ese paso se hace allá.
+            <Button asChild variant="outline" className="h-11 w-full text-[15px]">
+              <a href={`${accesoDelSitio}?tenantSlug=${encodeURIComponent(slug)}`}>{t.google.entrar}</a>
+            </Button>
+          ) : (
+            <BotonGoogle onCredencial={conGoogle} fallo={t.google.fallo} />
+          )}
+          {errorGoogle ? (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+              {error(errorGoogle)}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {slug ? null : (
+        <p className="mt-8 border-t pt-5 text-sm text-muted-foreground">
+          {t.entrar.sinCuenta}{" "}
+          <Link
+            href={lang === "en" ? "/registro-clinica?lang=en" : "/registro-clinica"}
+            className="font-medium text-cyan-800 underline-offset-4 hover:underline dark:text-cyan-300"
+          >
+            {t.entrar.crear}
+          </Link>
+        </p>
+      )}
     </>
   );
 }

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 import { DataTable } from "../components/data-table";
@@ -20,7 +20,7 @@ function Actions({ row }: { row: EquipoInstrumentoRow }) {
         <DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuLabel>Acciones</DropdownMenuLabel>
-          <DialogTrigger asChild><DropdownMenuItem onSelect={(e) => e.preventDefault()}>Editar</DropdownMenuItem></DialogTrigger>
+          <DropdownMenuItem onSelect={() => setOpen(true)}>Editar</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <DialogContent>

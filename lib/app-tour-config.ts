@@ -151,11 +151,11 @@ export const APP_TOUR_ROUTES: RouteTourConfig[] = [
   {
     key: "/servicios",
     title: "Servicios",
-    description: "Configura procedimientos y costos base para estandarizar presupuestos y cobros.",
+    description: "Lo que ofrece tu clínica, con su precio, duración y quién lo hace.",
     steps: moduleSteps(
       "Servicios",
-      "Desde aquí defines procedimientos y costos base para construir presupuestos consistentes.",
-      "Con los servicios listos, crea cotizaciones con importes más precisos y estandarizados.",
+      "Aquí está cada servicio con su precio y duración. Toca Nuevo servicio para agregar uno, o Editar para cambiarlo.",
+      "En el menú de cada servicio decides si aparece en la página de tu clínica.",
     ),
   },
   {
@@ -192,11 +192,11 @@ export const APP_TOUR_ROUTES: RouteTourConfig[] = [
     key: "/inventario",
     title: "Inventario",
     description:
-      "Monitorea insumos críticos y evita quiebres de stock durante procedimientos clínicos.",
+      "Cuánto tienes de cada producto y qué hay que reponer.",
     steps: moduleSteps(
       "Inventario",
-      "En este módulo monitoreas insumos y stock disponible para evitar faltantes en procedimientos.",
-      "Tras actualizar existencias, valida servicios o planificación clínica para anticipar necesidades.",
+      "Lo que hay que reponer aparece primero. Toca Ajustar cuando algo entre, salga o lo cuentes.",
+      "En Uso en consultas ves cuánto gastaste de cada producto en las fechas que elijas.",
     ),
   },
   {
@@ -212,11 +212,11 @@ export const APP_TOUR_ROUTES: RouteTourConfig[] = [
   {
     key: "/seguros",
     title: "Seguros",
-    description: "Administra aseguradoras y condiciones para facturación correcta por cobertura.",
+    description: "Las aseguradoras de tus pacientes.",
     steps: moduleSteps(
       "Seguros",
-      "Esta sección se usa para configurar aseguradoras y condiciones de cobertura por paciente.",
-      "Luego revisa cotizaciones o cobros para aplicar correctamente reglas de facturación por seguro.",
+      "Aquí agregas las aseguradoras con las que trabajas y ves cuántos pacientes tiene cada una.",
+      "Después eliges el seguro en la ficha de cada paciente.",
     ),
   },
   {

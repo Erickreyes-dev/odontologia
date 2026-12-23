@@ -16,6 +16,8 @@ export type CitaAgenda = {
   medico: string;
   consultorioId: string;
   consultorio: string;
+  /** Día en que salió el recordatorio automático por correo. */
+  recordatorio: string | null;
 };
 
 export type Solicitud = {

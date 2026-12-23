@@ -1,124 +1,57 @@
 "use server";
 
-import { requirePermission } from "@/lib/authz";
-import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
-import { Servicio } from "./schema";
-import { Prisma } from "@/lib/generated/prisma";
+import { revalidatePath } from "next/cache";
+import { requirePermission } from "@/lib/authz";
+import { falloAlGuardar, type Resultado } from "@/lib/errores-accion";
+import type { Prisma } from "@/lib/generated/prisma";
+import { prisma } from "@/lib/prisma";
 import { tenantWhere, withTenantData } from "@/lib/tenant-query";
+import { ServicioSchema, type ServicioDatos } from "./schema";
 
-// Obtener todos los servicios
-export async function getServicios(): Promise<Servicio[]> {
-    const servicios = await prisma.servicio.findMany({
-        where: await tenantWhere<Prisma.ServicioWhereInput>(),
-        include: {
-            medicosServicios: {
-                include: {
-                    medico: {
-                        include: { empleado: true },
-                    },
-                },
-            },
-        },
-    });
+const fallo = (error: unknown) =>
+  falloAlGuardar(error, { repetido: "Ya tienes un servicio con ese nombre.", general: "No se pudo guardar el servicio. Intenta de nuevo." });
 
-    return servicios.map(s => ({
-        id: s.id,
-        nombre: s.nombre,
-        descripcion: s.descripcion || "",
-        precioBase: Number(s.precioBase),
-        duracionMin: s.duracionMin,
-        activo: s.activo,
-        mostrarEnLanding: s.mostrarEnLanding,
-        mostrarPrecio: s.mostrarPrecio,
-        requiereLaboratorio: s.requiereLaboratorio,
-        medicos: s.medicosServicios.map(ms => ({
-            idEmpleado: ms.medico.idEmpleado,
-            nombre: ms.medico.empleado.nombre,
-            apellido: ms.medico.empleado.apellido,
-            porcentajeHonorario: Number(ms.porcentajeHonorario),
-        })),
-    }));
+export async function guardarServicio(id: string | null, entrada: ServicioDatos): Promise<Resultado> {
+  try {
+    await requirePermission(id ? "editar_servicios" : "crear_servicios");
+    const { medicos, descripcion, ...datos } = ServicioSchema.parse(entrada);
+
+    const elegidos = new Map(medicos.map((medico) => [medico.idEmpleado, medico.porcentajeHonorario]));
+    const existentes = await prisma.medico.count({ where: await tenantWhere<Prisma.MedicoWhereInput>({ idEmpleado: { in: [...elegidos.keys()] } }) });
+    if (existentes !== elegidos.size) return { success: false, error: "Uno de los profesionales ya no está en tu clínica. Recarga la página." };
+
+    const campos = { ...datos, descripcion: descripcion || null };
+    const asignados = [...elegidos].map(([medicoId, porcentajeHonorario]) => ({ medicoId, porcentajeHonorario }));
+
+    if (id) {
+      const servicio = await prisma.servicio.findFirst({ where: await tenantWhere<Prisma.ServicioWhereInput>({ id }), select: { id: true } });
+      if (!servicio) return { success: false, error: "Este servicio ya no existe." };
+      await prisma.servicio.update({ where: { id: servicio.id }, data: { ...campos, medicosServicios: { deleteMany: {}, create: asignados } } });
+    } else {
+      await prisma.servicio.create({ data: await withTenantData({ id: randomUUID(), ...campos, activo: true, medicosServicios: { create: asignados } }) });
+    }
+    revalidatePath("/servicios");
+    return { success: true };
+  } catch (error) {
+    return fallo(error);
+  }
 }
 
-// Obtener un servicio por ID
-export async function getServicioById(id: string): Promise<Servicio | null> {
-    const s = await prisma.servicio.findFirst({
-        where: await tenantWhere<Prisma.ServicioWhereInput>({ id }),
-        include: { medicosServicios: { include: { medico: { include: { empleado: true } } } } },
+export async function cambiarServicio(id: string, cambio: { activo?: boolean; mostrarEnLanding?: boolean }): Promise<Resultado> {
+  try {
+    await requirePermission("editar_servicios");
+    const { count } = await prisma.servicio.updateMany({
+      where: await tenantWhere<Prisma.ServicioWhereInput>({ id: String(id) }),
+      data: {
+        ...(typeof cambio.activo === "boolean" && { activo: cambio.activo }),
+        ...(typeof cambio.mostrarEnLanding === "boolean" && { mostrarEnLanding: cambio.mostrarEnLanding }),
+      },
     });
-    if (!s) return null;
-
-    return {
-        id: s.id,
-        nombre: s.nombre,
-        descripcion: s.descripcion || "",
-        precioBase: Number(s.precioBase),
-        duracionMin: s.duracionMin,
-        activo: s.activo,
-        mostrarEnLanding: s.mostrarEnLanding,
-        mostrarPrecio: s.mostrarPrecio,
-        requiereLaboratorio: s.requiereLaboratorio,
-        medicos: s.medicosServicios.map(ms => ({
-            idEmpleado: ms.medico.idEmpleado,
-            nombre: ms.medico.empleado.nombre,
-            apellido: ms.medico.empleado.apellido,
-            porcentajeHonorario: Number(ms.porcentajeHonorario),
-        })),
-    };
-}
-
-// Crear un servicio
-export async function postServicio(data: Servicio) {
-  await requirePermission("crear_servicios");
-    const servicio = await prisma.servicio.create({
-        data: await withTenantData({
-            id: randomUUID(),
-            nombre: data.nombre,
-            descripcion: data.descripcion,
-            precioBase: data.precioBase,
-            duracionMin: data.duracionMin,
-            activo: data.activo ?? true,
-            mostrarEnLanding: data.mostrarEnLanding ?? false,
-            mostrarPrecio: data.mostrarPrecio ?? true,
-            requiereLaboratorio: data.requiereLaboratorio ?? false,
-            // Solo incluimos medicosServicios si hay medicos
-            medicosServicios: data.medicos && data.medicos.length > 0
-                ? {
-                    create: data.medicos.map(m => ({
-                        medicoId: m.idEmpleado,
-                        porcentajeHonorario: m.porcentajeHonorario ?? 0,
-                    })),
-                }
-                : undefined,
-        }),
-    });
-    return servicio;
-}
-
-
-// Actualizar un servicio
-export async function putServicio(data: Servicio) {
-  await requirePermission("editar_servicios");
-    const existing = await prisma.servicio.findFirst({ where: await tenantWhere<Prisma.ServicioWhereInput>({ id: data.id! }) });
-    if (!existing) throw new Error("Servicio no encontrado en la clínica");
-
-    const servicio = await prisma.servicio.update({
-        where: { id: existing.id },
-        data: {
-            nombre: data.nombre,
-            descripcion: data.descripcion,
-            precioBase: data.precioBase,
-            duracionMin: data.duracionMin,
-            activo: data.activo,
-            mostrarEnLanding: data.mostrarEnLanding ?? false,
-            mostrarPrecio: data.mostrarPrecio ?? true,
-            requiereLaboratorio: data.requiereLaboratorio ?? false,
-            medicosServicios: {
-                deleteMany: {},
-                create: data.medicos?.map(m => ({ medicoId: m.idEmpleado, porcentajeHonorario: m.porcentajeHonorario ?? 0 })),
-            },
-        },
-    });
-    return servicio;
+    if (!count) return { success: false, error: "Este servicio ya no existe." };
+    revalidatePath("/servicios");
+    return { success: true };
+  } catch (error) {
+    return fallo(error);
+  }
 }

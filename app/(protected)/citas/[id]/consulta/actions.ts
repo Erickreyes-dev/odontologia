@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache";
 import type * as z from "zod";
 import { Consulta, ConsultaSchema } from "./schema";
 import { bloquearFinanciamiento, cuotasSinOrden } from "@/lib/cobros";
+import { promocionVigente } from "@/lib/promociones";
 import { tenantWhere } from "@/lib/tenant-query";
 import { getTenantContext } from "@/lib/tenant";
 import { Prisma } from "@/lib/generated/prisma";
@@ -298,9 +299,9 @@ async function guardarConsultaEnTx(tx: Prisma.TransactionClient, datos: DatosCon
 
   let totalServicios = servicios.reduce((total, servicio) => total + servicio.precioAplicado * servicio.cantidad, 0);
   if (datos.promocionId) {
-    // Una promoción que ya estaba en la consulta se respeta aunque después se haya desactivado.
+    // Una promoción que ya estaba en la consulta se respeta aunque después se desactive o termine.
     const promocion = await tx.promocion.findFirst({
-      where: { id: datos.promocionId, tenantId, ...(previa?.promocionId !== datos.promocionId && { activo: true }) },
+      where: { id: datos.promocionId, tenantId, ...(previa?.promocionId !== datos.promocionId && promocionVigente()) },
       select: { precioPromocional: true },
     });
     if (!promocion) throw new Error("La promoción seleccionada no existe o no está disponible");
@@ -499,7 +500,8 @@ export async function getServiciosActivos(): Promise<
 }
 
 
-export async function getPromocionesActivas(): Promise<
+/** Promociones vigentes. La que ya tenía la consulta se incluye aunque haya terminado. */
+export async function getPromocionesActivas(actualId?: string | null): Promise<
   {
     id: string;
     nombre: string;
@@ -510,7 +512,7 @@ export async function getPromocionesActivas(): Promise<
 > {
   try {
     const promociones = await prisma.promocion.findMany({
-      where: await tenantWhere<Prisma.PromocionWhereInput>({ activo: true }),
+      where: await tenantWhere<Prisma.PromocionWhereInput>(actualId ? { OR: [promocionVigente(), { id: actualId }] } : promocionVigente()),
       select: {
         id: true,
         nombre: true,

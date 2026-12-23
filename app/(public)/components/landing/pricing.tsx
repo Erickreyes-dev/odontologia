@@ -121,7 +121,7 @@ export function Pricing({ packages, lang }: { packages: LandingPackage[]; lang: 
               ) : null}
               <div className="mt-auto">
                 <Link
-                  href="/registro-clinica"
+                  href={`/registro-clinica?plan=${plan.id}${lang === "en" ? "&lang=en" : ""}`}
                   className="flex min-h-11 items-center justify-center rounded-lg border border-foreground/25 px-4 py-2 text-center font-medium transition-[transform,background-color,border-color,color] active:scale-[0.98] hover:border-cyan-700 hover:bg-cyan-700 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-600"
                 >
                   {text.choose} {plan.name}

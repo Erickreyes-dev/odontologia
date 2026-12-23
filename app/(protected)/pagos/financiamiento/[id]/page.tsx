@@ -36,6 +36,7 @@ export default async function FinanciamientoDetallePage({
       <FinanciamientoDetalleClient
         financiamiento={financiamiento}
         puedeCobrar={permisos.includes("crear_pagos")}
+        puedeCancelar={permisos.includes("editar_pago")}
       />
     </div>
   );

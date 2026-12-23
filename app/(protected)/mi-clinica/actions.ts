@@ -102,6 +102,29 @@ export async function getTenantClinicProfile(): Promise<TenantClinicProfile | nu
   };
 }
 
+export async function getRecordatoriosActivos(): Promise<boolean> {
+  const session = await getSession();
+  if (!session?.TenantId) return false;
+  const tenant = await prisma.tenant.findUnique({ where: { id: session.TenantId }, select: { recordatoriosCorreo: true } });
+  return tenant?.recordatoriosCorreo ?? false;
+}
+
+/** Activa o apaga los recordatorios automáticos de citas por correo. */
+export async function cambiarRecordatorios(activos: boolean): Promise<{ success: true } | { success: false; error: string }> {
+  try {
+    const session = await getSession();
+    if (!session?.TenantId || !session.Permiso?.includes("editar_tenant")) {
+      return { success: false, error: "No tienes permiso para cambiar los recordatorios." };
+    }
+    await prisma.tenant.update({ where: { id: session.TenantId }, data: { recordatoriosCorreo: activos === true } });
+    revalidatePath("/mi-clinica");
+    return { success: true };
+  } catch (error) {
+    console.error("Error al cambiar los recordatorios:", error);
+    return { success: false, error: "No se pudo guardar el cambio. Intenta de nuevo." };
+  }
+}
+
 export async function updateTenantClinicProfile(
   formData: FormData
 ): Promise<{ success: true } | { success: false; error: string }> {

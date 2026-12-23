@@ -6,6 +6,7 @@ import type { Lang } from "./components/landing/content";
 import { PlatformLanding } from "./components/landing/platform-landing";
 import { resolveCurrencyByCountry } from "@/lib/country-currency";
 import { getCurrencyLocale } from "@/lib/currency-format";
+import { promocionVigente } from "@/lib/promociones";
 import { buildTenantPublicUrl } from "@/lib/tenant-url";
 
 async function getRequestOrigin() {
@@ -161,7 +162,7 @@ export default async function LandingPage(
             orderBy: { nombre: "asc" },
           },
           promociones: {
-            where: { activo: true, mostrarEnLanding: true },
+            where: { ...promocionVigente(), mostrarEnLanding: true },
             select: {
               id: true,
               nombre: true,

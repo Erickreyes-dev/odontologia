@@ -58,8 +58,9 @@ export async function login(credentials: TSchemaSignIn, redirect: string): Promi
   const { tenantSlug, usuario, contrasena } = parsed.data;
   const tenantSlugResolved = await resolveTenantSlugForAuth(tenantSlug);
 
-  if (!tenantSlugResolved) {
-    return { error: "No se pudo resolver la clínica desde el subdominio. Verifica la URL de acceso." };
+  // Con el correo se encuentra la clínica; un nombre de usuario puede repetirse entre clínicas.
+  if (!tenantSlugResolved && !usuario.includes("@")) {
+    return { error: "Escribe la dirección de tu clínica, o entra con tu correo." };
   }
 
   const error = await authenticateDB(tenantSlugResolved, usuario, contrasena);
@@ -131,33 +132,52 @@ async function limitesDeEntrada(tenantSlug: string, username: string): Promise<{
   };
 }
 
-/** Valida las credenciales e inicia la sesión. Devuelve el mensaje de error, o null si todo salió bien. */
-async function authenticateDB(tenantSlug: string, username: string, password: string): Promise<string | null> {
-  const limites = await limitesDeEntrada(tenantSlug, username);
-  const todos = [...limites.cuenta, ...limites.lugar];
-  const espera = minutosDeEspera(todos);
-  if (espera) return `Demasiados intentos. Espera ${espera} ${espera === 1 ? "minuto" : "minutos"} o recupera tu contraseña.`;
-
+/**
+ * Valida las credenciales e inicia la sesión. Se puede entrar con el usuario o con el correo.
+ * Devuelve el mensaje de error, o null si todo salió bien.
+ */
+async function authenticateDB(tenantSlug: string | null, identificador: string, password: string): Promise<string | null> {
+  const buscado = identificador.trim();
   try {
-    const tenant = await prisma.tenant.findUnique({
-      where: { slug: tenantSlug },
+    const cuentas = await prisma.usuarios.findMany({
+      where: {
+        activo: true,
+        tenant: tenantSlug ? { slug: tenantSlug } : { isNot: null },
+        OR: [
+          ...(tenantSlug ? [{ usuario: buscado }] : []),
+          ...(buscado.includes("@") ? [{ correo: buscado }, { Empleados: { correo: buscado } }] : []),
+        ],
+      },
+      include: usuarioWithRolArgs.include,
+      take: 6,
     });
 
-    const user = tenant
-      ? await prisma.usuarios.findFirst({
-          where: { usuario: username, tenantId: tenant.id, activo: true },
-          include: usuarioWithRolArgs.include,
-        })
-      : null;
-    const coincide = await bcrypt.compare(password, user?.contrasena ?? CLAVE_DE_RELLENO);
-    if (!tenant || !user || !coincide) {
+    // El límite se cuenta por cuenta: escribir una vez el usuario y otra el correo no da el doble de intentos.
+    const unica = cuentas.length === 1 ? cuentas[0] : null;
+    const limites = await limitesDeEntrada(unica?.tenant?.slug ?? tenantSlug ?? "", unica?.usuario ?? buscado);
+    const todos = [...limites.cuenta, ...limites.lugar];
+    const espera = minutosDeEspera(todos);
+    if (espera) return `Demasiados intentos. Espera ${espera} ${espera === 1 ? "minuto" : "minutos"} o recupera tu contraseña.`;
+
+    const validas: UsuarioConRol[] = [];
+    for (const cuenta of cuentas) if (await bcrypt.compare(password, cuenta.contrasena)) validas.push(cuenta);
+    if (!cuentas.length) await bcrypt.compare(password, CLAVE_DE_RELLENO);
+
+    if (!validas.length) {
       anotarIntento(todos);
-      return "Clínica, usuario o contraseña inválidos";
+      return tenantSlug ? "Clínica, usuario o contraseña inválidos" : "Correo o contraseña inválidos";
     }
-    if (!tenant.activo) return "Esta clínica está desactivada. Contacta a MediSoftCore.";
+
+    const activas = validas.filter((cuenta) => cuenta.tenant?.activo);
+    if (!activas.length) return "Esta clínica está desactivada. Contacta a MediSoftCore.";
+    if (activas.length > 1) {
+      return tenantSlug
+        ? "Ese correo lo usan varias personas de la clínica. Entra con tu usuario."
+        : "Ese correo está en más de una clínica. Escribe la dirección de la clínica a la que quieres entrar.";
+    }
 
     olvidarIntentos(limites.cuenta);
-    await startUserSession(user);
+    await startUserSession(activas[0]);
     return null;
   } catch (err) {
     console.error("Error en authenticateDB:", err);

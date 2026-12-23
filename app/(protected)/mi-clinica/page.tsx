@@ -3,7 +3,8 @@ import NoAcceso from "@/components/noAccess";
 import { Building2 } from "lucide-react";
 import { getSessionPermisos } from "@/auth";
 import MiClinicaForm from "./components/mi-clinica-form";
-import { getTenantClinicProfile } from "./actions";
+import { Recordatorios } from "./components/Recordatorios";
+import { getRecordatoriosActivos, getTenantClinicProfile } from "./actions";
 
 export default async function MiClinicaPage() {
 
@@ -13,7 +14,7 @@ export default async function MiClinicaPage() {
     return <NoAcceso />;
   }
 
-  const tenant = await getTenantClinicProfile();
+  const [tenant, recordatorios] = await Promise.all([getTenantClinicProfile(), getRecordatoriosActivos()]);
   if (!tenant) {
     return <NoAcceso />;
   }
@@ -25,6 +26,7 @@ export default async function MiClinicaPage() {
         description="Configura la información de tu clínica que se mostrará en la landing pública de tu subdominio."
         screenName="Mi Clínica"
       />
+      <Recordatorios activos={recordatorios} puedeEditar={permisos.includes("editar_tenant")} />
       <MiClinicaForm tenant={tenant} canEdit={permisos.includes("editar_tenant")} />
     </div>
   );

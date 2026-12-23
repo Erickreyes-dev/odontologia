@@ -41,6 +41,7 @@ model Tenant {
   trialEndsAt      DateTime? @db.DateTime(3)
   fechaExpiracion  DateTime? @db.DateTime(3)
   estado           String    @default("vigente") @db.VarChar(20)
+  recordatoriosCorreo             Boolean  @default(false)
   paypalCustomerId                String?  @db.VarChar(120)
   estadoResultadosImpuestoActivo Boolean  @default(false) @db.Bit(1)
   estadoResultadosImpuestoNombre String   @default("Impuesto ISV") @db.VarChar(80)
@@ -358,6 +359,8 @@ model RegistrationEmailToken {
   id         String    @id @default(uuid()) @db.VarChar(36)
   email      String    @db.VarChar(150)
   token      String    @unique @db.VarChar(128)
+  /// Lo que ya se eligió en el registro, para seguir donde quedó aunque el enlace se abra en otro equipo.
+  datos      Json?
   expiresAt  DateTime
   verifiedAt DateTime?
   consumedAt DateTime?
@@ -582,6 +585,9 @@ model Cita {
   motivo      String? @db.VarChar(255)
   observacion String? @db.VarChar(255)
 
+  /// Cuándo salió el recordatorio automático por correo.
+  recordatorioEnviadoAt DateTime?
+
   createAt DateTime @default(now())
   updateAt DateTime @updatedAt
 
@@ -597,6 +603,7 @@ model Cita {
   @@index([pacienteId])
   @@index([medicoId])
   @@index([consultorioId])
+  @@index([fechaHora])
 }
 
 model Consulta {

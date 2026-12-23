@@ -153,16 +153,14 @@ function DentistScene({ lang }: { lang: Lang }) {
 
   return (
     <div ref={root} aria-hidden className={`${sceneBox} flex flex-col justify-center gap-2.5 bg-[#062a38] text-white`}>
-      {text.story.plan.rows.map((row, index) => (
+      {text.story.plan.rows.map((row) => (
         <div key={row} data-stage className="flex items-center gap-3 rounded-lg bg-white/10 p-3">
           <span className="grid size-6 shrink-0 place-items-center overflow-hidden rounded-md border-2 border-cyan-300">
-            {index < 2 ? (
-              <span data-tick className="grid size-full place-items-center bg-cyan-300 text-[#062a38]">
-                <svg viewBox="0 0 12 12" className="size-3.5">
-                  <path d="M2 6.5 5 9.5 10 3" fill="none" stroke="currentColor" strokeWidth="2.2" />
-                </svg>
-              </span>
-            ) : null}
+            <span data-tick className="grid size-full place-items-center bg-cyan-300 text-[#062a38]">
+              <svg viewBox="0 0 12 12" className="size-3.5">
+                <path d="M2 6.5 5 9.5 10 3" fill="none" stroke="currentColor" strokeWidth="2.2" />
+              </svg>
+            </span>
           </span>
           <span className="min-w-0 flex-1 truncate">{row}</span>
         </div>
@@ -170,7 +168,7 @@ function DentistScene({ lang }: { lang: Lang }) {
       <div className="mt-1 grid grid-cols-3 gap-1.5">
         {[0, 1, 2].map((index) => (
           <span key={index} className="h-1.5 overflow-hidden rounded-full bg-white/15">
-            {index < 2 ? <span data-fill className="block h-full origin-left bg-cyan-300" /> : null}
+            <span data-fill className="block h-full origin-left bg-cyan-300" />
           </span>
         ))}
       </div>
@@ -352,7 +350,7 @@ export function ClosingAgenda({ lang }: { lang: Lang }) {
                 <span aria-hidden className={`${styles.caret} ml-1 inline-block h-[0.95em] w-[3px] translate-y-[0.12em] bg-cyan-300`} />
               </p>
               <Link
-                href="/registro-clinica"
+                href={lang === "en" ? "/registro-clinica?lang=en" : "/registro-clinica"}
                 className="inline-flex h-14 items-center rounded-xl bg-cyan-300 px-8 text-lg font-semibold text-[#062a38] transition-[transform,background-color] hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300 active:scale-[0.97] sm:ml-auto"
               >
                 {text.nav.cta}

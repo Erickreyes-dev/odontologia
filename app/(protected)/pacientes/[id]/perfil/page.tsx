@@ -9,8 +9,9 @@ import { getCotizacionesByPaciente } from "@/app/(protected)/cotizaciones/action
 import { getPlanesByPaciente } from "@/app/(protected)/planes-tratamiento/actions";
 import { getFinanciamientosPorPaciente, getPagosByPaciente } from "@/app/(protected)/pagos/actions";
 import { PacientePerfil } from "./components/paciente-perfil";
-import { getSegurosActivos } from "@/app/(protected)/seguros/actions";
+import type { Prisma } from "@/lib/generated/prisma";
 import { prisma } from "@/lib/prisma";
+import { tenantWhere } from "@/lib/tenant-query";
 
 export default async function PacientePerfilPage(
   props: {
@@ -25,14 +26,13 @@ export default async function PacientePerfilPage(
     return <NoAcceso />;
   }
 
-  const [paciente, citas, cotizaciones, planes, pagos, financiamientos, seguros, constancias, archivosPaciente, consultas] = await Promise.all([
+  const [paciente, citas, cotizaciones, planes, pagos, financiamientos, constancias, archivosPaciente, consultas] = await Promise.all([
     getPacienteById(params.id),
     getCitasByPaciente(params.id),
     getCotizacionesByPaciente(params.id),
     getPlanesByPaciente(params.id),
     getPagosByPaciente(params.id),
     getFinanciamientosPorPaciente(params.id),
-    getSegurosActivos(),
     getConstanciasMedicasByPaciente(params.id),
     getArchivosPaciente(params.id),
     getConsultasResumenByPaciente(params.id),
@@ -91,9 +91,8 @@ export default async function PacientePerfilPage(
     redirect("/pacientes");
   }
 
-  // Find the seguro name if the patient has one
   const seguro = paciente.seguroId 
-    ? seguros.find(s => s.id === paciente.seguroId) 
+    ? await prisma.seguro.findFirst({ where: await tenantWhere<Prisma.SeguroWhereInput>({ id: paciente.seguroId }), select: { nombre: true } })
     : null;
 
   const tenantContactInfo = session?.TenantId

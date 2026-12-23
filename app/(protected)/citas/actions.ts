@@ -154,8 +154,19 @@ export async function updateCita(
     if (!medico) return { success: false, error: "No se encontró a quien atiende. Elige otra vez." };
     if (!consultorio) return { success: false, error: "No se encontró el consultorio. Elige otra vez." };
 
-    if (fechaHora) {
-      const choque = await buscarChoque(fechaHora, id);
+    const cambiaHora = fechaHora !== undefined && fechaHora.getTime() !== normalizeAppointmentDate(existing.fechaHora).getTime();
+    const seReactiva = existing.estado === "cancelada" && validatedData.estado !== undefined && validatedData.estado !== "cancelada";
+    const nueva = {
+      fechaHora: fechaHora ?? existing.fechaHora,
+      medicoId: medicoId || existing.medicoId,
+      consultorioId: consultorioId || existing.consultorioId,
+      pacienteId: pacienteId || existing.pacienteId,
+    };
+    // Corregir solo el motivo de una cita no debe fallar porque otra ya estaba a la misma hora.
+    const cambiaLugar =
+      cambiaHora || nueva.medicoId !== existing.medicoId || nueva.consultorioId !== existing.consultorioId || nueva.pacienteId !== existing.pacienteId;
+    if (seReactiva || (cambiaLugar && (validatedData.estado ?? existing.estado) !== "cancelada")) {
+      const choque = await buscarChoque(nueva, id);
       if (choque) return { success: false, error: choque };
     }
 
@@ -166,6 +177,8 @@ export async function updateCita(
         ...(validatedData.medicoId && { medicoId: validatedData.medicoId }),
         ...(validatedData.consultorioId && { consultorioId: validatedData.consultorioId }),
         ...(fechaHora && { fechaHora }),
+        // Con otra hora, el recordatorio que ya salió no sirve: se envía de nuevo.
+        ...(cambiaHora && { recordatorioEnviadoAt: null }),
         ...(validatedData.estado !== undefined && { estado: validatedData.estado }),
         ...(validatedData.motivo !== undefined && { motivo: validatedData.motivo }),
         ...(validatedData.observacion !== undefined && { observacion: validatedData.observacion }),
@@ -253,6 +266,12 @@ export async function cambiarEstadoCita(
 
     const existing = await prisma.cita.findFirst({ where: await tenantWhere<Prisma.CitaWhereInput>({ id }) });
     if (!existing) return { success: false, error: "Cita no encontrada en la clínica" };
+
+    // Mientras estuvo cancelada, otra cita pudo tomar su hora.
+    if (existing.estado === "cancelada" && estado === "programada") {
+      const choque = await buscarChoque(existing, existing.id);
+      if (choque) return { success: false, error: choque };
+    }
 
     await prisma.cita.update({
       where: { id: existing.id },

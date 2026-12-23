@@ -64,7 +64,12 @@ export async function agendarCita(input: AgendarInput): Promise<Resultado<{ id: 
     if (datos.paciente.tipo === "nuevo") await requirePermission("crear_pacientes");
 
     const fechaHora = instante(datos.dia, datos.hora, await getZonaClinica());
-    const choque = await buscarChoque(fechaHora);
+    const choque = await buscarChoque({
+      fechaHora,
+      medicoId: datos.medicoId,
+      consultorioId: datos.consultorioId,
+      pacienteId: datos.paciente.tipo === "registrado" ? datos.paciente.id : undefined,
+    });
     if (choque) return { success: false, error: choque };
 
     const [medico, consultorio] = await Promise.all([

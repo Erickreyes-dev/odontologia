@@ -34,6 +34,9 @@ export interface MailPayload {
     html: string;
     text?: string;
     from?: string;
+    replyTo?: string;
+    /** Cuántas veces insistir si el servidor de correo está ocupado. Bajo cuando alguien espera en pantalla. */
+    maxIntentos?: number;
 }
 
 export class EmailService {
@@ -54,7 +57,7 @@ export class EmailService {
     async sendMail(payload: MailPayload) {
         const transporter = await this.transporterPromise;
 
-        const maxAttempts = 10;
+        const maxAttempts = payload.maxIntentos ?? 10;
         let attempt = 0;
         // base delay en ms (se usa en backoff exponencial)
         const baseDelay = 2000;
@@ -64,6 +67,7 @@ export class EmailService {
                 await transporter.sendMail({
                     from: payload.from || process.env.EMAIL_FROM!,
                     to: payload.to,
+                    replyTo: payload.replyTo,
                     subject: payload.subject,
                     html: payload.html,
                     text: payload.text,

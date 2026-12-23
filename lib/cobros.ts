@@ -23,6 +23,34 @@ export async function bloquearOrden(tx: Prisma.TransactionClient, id: string) {
   if (orden?.financiamientoId) await bloquearFinanciamiento(tx, orden.financiamientoId);
 }
 
+/** Bloquea el plan o la cotización que se va a financiar, para que dos personas no lo financien a la vez. */
+export async function bloquearPorFinanciar(tx: Prisma.TransactionClient, { planId, cotizacionId }: { planId?: string | null; cotizacionId?: string | null }) {
+  const { tenantId } = await getTenantContext();
+  if (planId) await tx.$queryRaw`SELECT id FROM PlanTratamiento WHERE id = ${planId} AND tenantId = ${tenantId} FOR UPDATE`;
+  if (cotizacionId) await tx.$queryRaw`SELECT id FROM Cotizacion WHERE id = ${cotizacionId} AND tenantId = ${tenantId} FOR UPDATE`;
+}
+
+/** Lo que hace falta leer de un plan para saber cuánto queda por financiar. */
+export const seleccionPorFinanciar = {
+  etapas: { select: { servicios: { select: { precioAplicado: true, cantidad: true, servicio: { select: { precioBase: true } } } } } },
+  ordenesCobro: { where: { estado: { not: "ANULADA" }, financiamientoId: null }, select: { monto: true } },
+  financiamientos: { where: { estado: { not: "CANCELADO" } }, select: { montoTotal: true } },
+} satisfies Prisma.PlanTratamientoSelect;
+
+/** Total del plan menos lo que ya se cobra por otro lado: sus órdenes sueltas y sus otros financiamientos. */
+export function porFinanciar(plan: Prisma.PlanTratamientoGetPayload<{ select: typeof seleccionPorFinanciar }>) {
+  const total = plan.etapas
+    .flatMap((etapa) => etapa.servicios)
+    .reduce((suma, { precioAplicado, servicio, cantidad }) => suma + aCentavos(precioAplicado ?? servicio.precioBase) * cantidad, 0);
+  const cubierto =
+    plan.ordenesCobro.reduce((suma, orden) => suma + aCentavos(orden.monto), 0) +
+    plan.financiamientos.reduce((suma, otro) => suma + aCentavos(otro.montoTotal), 0);
+  const monto = Math.max(total - cubierto, 0) / 100;
+  const financiado = plan.financiamientos.length > 0;
+  // Un plan sin precios no tiene total: se puede financiar una vez, con el monto que se escriba.
+  return { monto, financiado, disponible: monto > 0 || (total === 0 && !financiado) };
+}
+
 /**
  * Cuotas que faltan por cobrar sin contar las que ya tienen una orden pendiente. Una orden de financiamiento
  * se aplica a las primeras cuotas sin pagar, así que esas mismas cuotas se restan para no cobrarlas dos veces.

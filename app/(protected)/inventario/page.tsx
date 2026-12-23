@@ -1,55 +1,35 @@
-import HeaderComponent from "@/components/HeaderComponent";
-import NoAcceso from "@/components/noAccess";
-import { Boxes } from "lucide-react";
-import { DataTable } from "./components/data-table";
 import { getSessionPermisos } from "@/auth";
-import { getInventarioHistorial, getProductos } from "./actions";
-import { columns } from "./components/columns";
-import InventarioListMobile from "./components/inventario-list-mobile";
-import InventarioHistorial from "./components/inventario-historial";
-import { HistorialDateRangeFilter } from "./components/historial-date-range-filter";
+import { PaginaCatalogo } from "@/components/catalogo";
+import NoAcceso from "@/components/noAccess";
+import { diaEnZona, esDia } from "@/lib/fecha-clinica";
+import { getZonaClinica } from "@/lib/zona-clinica";
+import { InventarioClient } from "./components/InventarioClient";
+import { getProductos, getUso } from "./datos";
 
-export default async function InventarioPage({
+type Params = Partial<Record<"ver" | "desde" | "hasta" | "nuevo" | "editar", string>>;
 
-  searchParams,
-}: {
-  searchParams: Promise<{ desde?: string; hasta?: string }>
-}) {
-  const permisos = await getSessionPermisos();
+export default async function InventarioPage({ searchParams }: { searchParams: Promise<Params> }) {
+  const [permisos, params] = await Promise.all([getSessionPermisos(), searchParams]);
+  if (!permisos?.includes("ver_inventario")) return <NoAcceso />;
 
-  if (!permisos?.includes("ver_inventario")) {
-    return <NoAcceso />;
-  }
-
-  const params = await searchParams;
-  const desde = params?.desde ? new Date(`${params.desde}T00:00:00`) : undefined;
-  const hasta = params?.hasta ? new Date(`${params.hasta}T23:59:59`) : undefined;
-
-  const [productos, historial] = await Promise.all([
-    getProductos(),
-    getInventarioHistorial(desde, hasta),
-  ]);
+  const zona = await getZonaClinica();
+  const hoy = diaEnZona(new Date(), zona);
+  const desde = esDia(params.desde) ? params.desde : `${hoy.slice(0, 8)}01`;
+  const hasta = esDia(params.hasta) ? params.hasta : hoy;
+  const verUso = params.ver === "uso" || Boolean(params.desde || params.hasta);
+  const [productos, uso] = await Promise.all([getProductos(), verUso ? getUso(desde, hasta, zona) : null]);
 
   return (
-    <div className="container mx-auto py-4">
-      <HeaderComponent
-        Icon={Boxes}
-        screenName="Inventario"
-        description="Listado de productos en inventario"
+    <PaginaCatalogo>
+      <InventarioClient
+        productos={productos}
+        uso={uso}
+        desde={desde}
+        hasta={hasta}
+        hoy={hoy}
+        permisos={{ crear: permisos.includes("crear_inventario"), editar: permisos.includes("editar_inventario"), gastos: permisos.includes("ver_contabilidad") }}
+        pedido={params.nuevo ? "nuevo" : (params.editar ?? null)}
       />
-
-      <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-        <HistorialDateRangeFilter defaultDesde={params?.desde} defaultHasta={params?.hasta} />
-      </div>
-
-      <InventarioHistorial data={historial} />
-
-      <div className="hidden md:block">
-        <DataTable columns={columns} data={productos} />
-      </div>
-      <div className="block md:hidden">
-        <InventarioListMobile productos={productos} />
-      </div>
-    </div>
+    </PaginaCatalogo>
   );
 }

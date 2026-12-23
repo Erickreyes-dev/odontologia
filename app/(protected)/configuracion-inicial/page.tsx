@@ -140,7 +140,7 @@ export default async function ConfiguracionInicialPage() {
       key: "servicio",
       title: "7. Crear primeros servicios",
       description: "Crea al menos un servicio para usarlo en la consulta de prueba.",
-      href: "/servicios/create",
+      href: "/servicios?nuevo=1",
       completed: flags.servicio,
       locked: !flags.paciente,
     },

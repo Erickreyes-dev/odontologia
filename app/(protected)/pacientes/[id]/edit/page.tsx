@@ -6,9 +6,9 @@ import { Pencil } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getPacienteById, getCatalogosPaciente } from "../../actions";
 import { PacienteFormulario } from "../../components/Form";
-import { getSegurosActivos } from "@/app/(protected)/seguros/actions";
+import { getSegurosParaPaciente } from "@/app/(protected)/seguros/datos";
 
-export default async function EditSeguro(props: { params: Promise<{ id: string }> }) {
+export default async function EditarPaciente(props: { params: Promise<{ id: string }> }) {
     const params = await props.params;
     // Verificar si hay una sesión activa
 
@@ -18,13 +18,11 @@ export default async function EditSeguro(props: { params: Promise<{ id: string }
         return <NoAcceso />;
     }
 
-    // Obtener el seguro por su ID
     const paciente = await getPacienteById(params.id);
-    const [seguros, catalogos] = await Promise.all([getSegurosActivos(), getCatalogosPaciente()]);
-
     if (!paciente) {
-        redirect("/seguros"); // Redirige si no se encuentra el seguro
+        redirect("/pacientes");
     }
+    const [seguros, catalogos] = await Promise.all([getSegurosParaPaciente(paciente.seguroId), getCatalogosPaciente()]);
     const pacienteEdit = {
          id: paciente.id,
          nombre: paciente.nombre,
@@ -48,8 +46,8 @@ export default async function EditSeguro(props: { params: Promise<{ id: string }
         <div>
             <HeaderComponent
                 Icon={Pencil}
-                description="En este apartado podrá editar un seguro."
-                screenName="Editar Seguro"
+                description="Actualiza los datos del paciente."
+                screenName="Editar paciente"
             />
             <PacienteFormulario
                 isUpdate={true}

@@ -1,65 +1,73 @@
 "use client";
 
+import { ArrowLeft } from "lucide-react";
+import { useState, useTransition, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { useState } from "react";
+import type { Locale } from "@/lib/i18n/translations";
 import { forgotPasswordAction } from "../actions";
+import { Campo } from "./acceso/campo";
+import { textosAcceso } from "./acceso/textos";
 
-interface ForgotPasswordFormProps {
-    onCancel?: () => void;
-    onSuccess?: () => void;
-}
+const titulo = "text-balance font-[family-name:var(--font-landing)] text-3xl font-semibold leading-tight tracking-tight";
 
-export default function ForgotPasswordForm({ onCancel, onSuccess }: ForgotPasswordFormProps) {
-    const [isSubmitting, setIsSubmitting] = useState(false);
+/** Pide el enlace para crear una contraseña nueva. En la dirección de una clínica también acepta el usuario. */
+export default function ForgotPasswordForm({ lang, conUsuario, onVolver }: { lang: Locale; conUsuario: boolean; onVolver: () => void }) {
+  const t = textosAcceso[lang];
+  const [enviado, setEnviado] = useState(false);
+  const [error, setError] = useState<string>();
+  const [pendiente, startTransition] = useTransition();
 
-    async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        setIsSubmitting(true);
+  const enviar = (evento: FormEvent<HTMLFormElement>) => {
+    evento.preventDefault();
+    const datos = new FormData(evento.currentTarget);
+    setError(undefined);
+    startTransition(async () => {
+      try {
+        if (await forgotPasswordAction(datos)) setEnviado(true);
+        else setError(t.recuperar.fallo);
+      } catch {
+        setError(t.recuperar.fallo);
+      }
+    });
+  };
 
-        const formData = new FormData(event.currentTarget);
-
-        // Llama la action manualmente (en vez de usar form action)
-        try {
-            const result = await forgotPasswordAction(formData);
-
-            if (result) {
-                onSuccess?.();
-            } else {
-                console.error("Error al enviar el correo");
-                alert("No se pudo enviar el correo. Intenta de nuevo.");
-            }
-        } catch (error) {
-            alert("Ocurrió un error inesperado.");
-            console.error(error);
-        } finally {
-            setIsSubmitting(false);
-        }
-    }
-
-    return (
-        <form onSubmit={handleSubmit} className="space-y-4 mt-4">
-            <div className="space-y-2">
-                <label htmlFor="username" className="text-sm font-medium">
-                    Correo o usuario
-                </label>
-                <Input
-                    id="username"
-                    name="username"
-                    placeholder="Tu correo"
-                    required
-                    className="w-full"
-                    disabled={isSubmitting}
-                />
-            </div>
-            <div className="flex justify-end space-x-2">
-                <Button variant="outline" type="button" onClick={onCancel} disabled={isSubmitting}>
-                    Cancelar
-                </Button>
-                <Button type="submit" disabled={isSubmitting}>
-                    {isSubmitting ? "Enviando..." : "Enviar correo"}
-                </Button>
-            </div>
-        </form>
-    );
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onVolver}
+        className="-ml-1 mb-6 flex items-center gap-1.5 rounded px-1 py-1 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-600"
+      >
+        <ArrowLeft className="size-4" aria-hidden /> {t.recuperar.volver}
+      </button>
+      {enviado ? (
+        <div role="status">
+          <h1 className={titulo}>{t.recuperar.listo}</h1>
+          <p className="mt-2 text-muted-foreground">{t.recuperar.listoAyuda}</p>
+        </div>
+      ) : (
+        <>
+          <h1 className={titulo}>{t.recuperar.titulo}</h1>
+          <p className="mt-2 text-muted-foreground">{t.recuperar.ayuda}</p>
+          <form onSubmit={enviar} className="mt-7 space-y-5">
+            <Campo
+              name="username"
+              type={conUsuario ? "text" : "email"}
+              etiqueta={conUsuario ? t.entrar.correoOUsuario : t.recuperar.correo}
+              error={error}
+              autoComplete={conUsuario ? "username" : "email"}
+              autoCapitalize="none"
+              autoFocus
+              required
+              minLength={3}
+              disabled={pendiente}
+            />
+            <Button type="submit" variant="brand" disabled={pendiente} className="h-11 w-full text-[15px]">
+              {pendiente ? t.recuperar.enviando : t.recuperar.boton}
+            </Button>
+          </form>
+        </>
+      )}
+    </div>
+  );
 }

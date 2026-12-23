@@ -12,23 +12,40 @@ export function normalizeAppointmentDate(fechaHora: Date): Date {
   return normalizedDate;
 }
 
-/** El sistema acepta una sola cita por fecha y hora en toda la clínica. Devuelve el motivo si ya está ocupada. */
-export async function buscarChoque(fechaHora: Date, excludeId?: string): Promise<string | null> {
+type Horario = { fechaHora: Date; medicoId: string; consultorioId: string; /** Falta cuando el paciente es nuevo. */ pacienteId?: string };
+
+/**
+ * Varias citas pueden empezar a la misma hora, siempre que no compartan doctor, consultorio ni paciente. Las canceladas
+ * dejan libre su hora. Devuelve el motivo si no se puede, o null si está libre.
+ */
+export async function buscarChoque({ fechaHora, medicoId, consultorioId, pacienteId }: Horario, excludeId?: string): Promise<string | null> {
   const inicio = normalizeAppointmentDate(fechaHora);
-  const cita = await prisma.cita.findFirst({
+  const citas = await prisma.cita.findMany({
     where: await tenantWhere<Prisma.CitaWhereInput>({
       fechaHora: { gte: inicio, lt: new Date(inicio.getTime() + 60_000) },
+      estado: { not: "cancelada" },
+      OR: [{ medicoId }, { consultorioId }, ...(pacienteId ? [{ pacienteId }] : [])],
       ...(excludeId && { id: { not: excludeId } }),
     }),
     select: {
-      estado: true,
+      medicoId: true,
+      pacienteId: true,
       paciente: { select: { nombre: true, apellido: true } },
       medico: { select: { empleado: { select: { nombre: true, apellido: true } } } },
+      consultorio: { select: { nombre: true } },
     },
   });
-  if (!cita) return null;
+  if (citas.length === 0) return null;
 
   const hora = hora12(horaEnZona(inicio, await getZonaClinica()));
-  const { paciente, medico } = cita;
-  return `A las ${hora} ya hay una cita${cita.estado === "cancelada" ? " cancelada" : ""} de ${paciente.nombre} ${paciente.apellido} con ${medico.empleado.nombre} ${medico.empleado.apellido}. El sistema acepta una sola cita por hora en toda la clínica: elige otra hora.`;
+  const nombre = (persona: { nombre: string; apellido: string }) => `${persona.nombre} ${persona.apellido}`;
+
+  const delMedico = citas.find((cita) => cita.medicoId === medicoId);
+  if (delMedico) return `${nombre(delMedico.medico.empleado)} ya tiene una cita a las ${hora}, con ${nombre(delMedico.paciente)}. Elige otra hora.`;
+
+  const delPaciente = citas.find((cita) => cita.pacienteId === pacienteId);
+  if (delPaciente) return `${nombre(delPaciente.paciente)} ya tiene una cita a las ${hora}, con ${nombre(delPaciente.medico.empleado)}. Elige otra hora.`;
+
+  const [otra] = citas;
+  return `${otra.consultorio.nombre} ya está ocupado a las ${hora} por ${nombre(otra.medico.empleado)}. Elige otro consultorio u otra hora.`;
 }

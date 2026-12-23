@@ -128,7 +128,9 @@ function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", hoy, onSuc
           >
             <option value="">Ninguno</option>
             {planes.map((plan) => (
-              <option key={plan.id} value={plan.id}>{`${plan.nombre} (${formatMoneyAmount(plan.montoTotal, currency)})`}</option>
+              <option key={plan.id} value={plan.id} disabled={!plan.disponible}>
+                {`${plan.nombre} (${plan.disponible ? formatMoneyAmount(plan.montoTotal, currency) : "ya está financiado o cobrado"})`}
+              </option>
             ))}
           </NativeSelect>
         </div>
@@ -149,7 +151,9 @@ function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", hoy, onSuc
           >
             <option value="">Ninguna</option>
             {cotizaciones.map((cotizacion) => (
-              <option key={cotizacion.id} value={cotizacion.id}>{`Cotización de ${formatMoneyAmount(cotizacion.total, currency)}`}</option>
+              <option key={cotizacion.id} value={cotizacion.id} disabled={!cotizacion.disponible}>
+                {`Cotización de ${formatMoneyAmount(cotizacion.total, currency)}${cotizacion.disponible ? "" : " (ya está financiada)"}`}
+              </option>
             ))}
           </NativeSelect>
         </div>

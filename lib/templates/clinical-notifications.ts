@@ -75,6 +75,34 @@ export function generateAppointmentEmailHtml(params: {
   );
 }
 
+/** Recordatorio automático. La fecha ya viene escrita en la hora de la clínica. */
+export function generateAppointmentReminderEmailHtml(params: {
+  tenantName: string;
+  telefono?: string | null;
+  pacienteNombre: string;
+  medicoNombre: string;
+  consultorioNombre: string;
+  fecha: string;
+}) {
+  const fila = (nombre: string, valor: string) =>
+    `<tr><td style="padding:8px 0; color:#334155;"><strong>${nombre}:</strong></td><td>${escaparHtml(valor)}</td></tr>`;
+
+  return layout(
+    "Recordatorio de cita",
+    escaparHtml(params.fecha),
+    `<p>Hola, <strong>${escaparHtml(params.pacienteNombre)}</strong>:</p>
+     <p>Te recordamos tu próxima cita:</p>
+     <table style="width:100%; border-collapse:collapse; margin:16px 0;">
+      ${fila("Fecha y hora", params.fecha)}
+      ${fila("Te atiende", params.medicoNombre)}
+      ${fila("Consultorio", params.consultorioNombre)}
+     </table>
+     <p>Si no puedes asistir, avísanos${params.telefono ? ` al ${escaparHtml(params.telefono)}` : ""} para darte otra hora.</p>`,
+    null,
+    escaparHtml(params.tenantName)
+  );
+}
+
 export function generateCotizacionEmailHtml(params: {
   clinicLogoBase64?: string | null;
   tenantName?: string | null;
