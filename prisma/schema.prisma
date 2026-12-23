@@ -949,6 +949,10 @@ model SolicitudCitaPublica {
   telefonoPaciente String   @db.VarChar(25)
   motivo           String   @db.VarChar(500)
   createAt         DateTime @default(now())
+  /// Cuándo respondió la clínica: al agendarla o al marcarla como respondida.
+  atendidaAt       DateTime? @db.DateTime(3)
+  /// Cita que se creó con esta solicitud.
+  citaId           String?   @db.VarChar(36)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

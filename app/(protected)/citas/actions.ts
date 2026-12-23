@@ -3,250 +3,18 @@
 
 import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
-import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
-import { Cita, CitaSchema } from "./schema";
-import { paginate } from "@/app/type";
+import { buscarChoque, normalizeAppointmentDate } from "./horario";
+import { Cita, CitaSchema, ESTADOS_CITA } from "./schema";
 import { Prisma } from "@/lib/generated/prisma";
-import { tenantWhere, withTenantData } from "@/lib/tenant-query";
+import { tenantWhere } from "@/lib/tenant-query";
 import { EmailService } from "@/lib/sendEmail";
 import { generateAppointmentEmailHtml } from "@/lib/templates/clinical-notifications";
 import { getTenantEmailBranding } from "@/lib/tenant-branding";
 import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-mailer";
 import { formatWhatsappDate, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 
-/**
- * Obtiene todas las citas con paginacion
- */
-export async function getCitas({
-  page = 1,
-  pageSize = 10,
-  from,
-  to,
-  search,
-}: {
-  page?: number;
-  pageSize?: number;
-  from?: string;
-  to?: string;
-  search?: string;
-}) {
-  try {
-    const where = await tenantWhere<Prisma.CitaWhereInput>(buildCitaWhere(from, to, search));
-    const result = await paginate<any, Prisma.CitaWhereInput>({
-      model: prisma.cita,
-      page,
-      pageSize,
-      orderBy: { fechaHora: "desc" },
-      where,
-      select: {
-        id: true,
-        pacienteId: true,
-        medicoId: true,
-        consultorioId: true,
-        fechaHora: true,
-        estado: true,
-        motivo: true,
-        observacion: true,
-        paciente: {
-          select: {
-            id: true,
-            nombre: true,
-            apellido: true,
-            identidad: true,
-          },
-        },
-        medico: {
-          select: {
-            idEmpleado: true,
-            empleado: {
-              select: {
-                nombre: true,
-                apellido: true,
-              },
-            },
-          },
-        },
-        consultorio: {
-          select: {
-            id: true,
-            nombre: true,
-          },
-        },
-      },
-    });
-
-    const citas: Cita[] = result.data.map((r: any) => ({
-      id: r.id,
-      pacienteId: r.pacienteId,
-      medicoId: r.medicoId,
-      consultorioId: r.consultorioId,
-      fechaHora: new Date(r.fechaHora),
-      estado: r.estado,
-      motivo: r.motivo,
-      observacion: r.observacion,
-      paciente: r.paciente,
-      medico: r.medico,
-      consultorio: r.consultorio,
-    }));
-
-    return {
-      data: citas,
-      total: result.total,
-      page: result.page,
-      pageSize: result.pageSize,
-      pageCount: result.pageCount,
-    };
-  } catch (error) {
-    console.error("Error al obtener las citas:", error);
-    return {
-      data: [] as Cita[],
-      total: 0,
-      page,
-      pageSize,
-      pageCount: 0,
-    };
-  }
-}
-
-function buildCitaWhere(from?: string, to?: string, search?: string): Prisma.CitaWhereInput {
-  const and: Prisma.CitaWhereInput[] = [];
-  const dateFilter = buildFechaRangeFilter(from, to);
-  if (dateFilter) and.push(dateFilter);
-
-  const term = search?.trim();
-  if (term) {
-    and.push({
-      OR: [
-        { estado: { contains: term } },
-        { motivo: { contains: term } },
-        { observacion: { contains: term } },
-        { paciente: { nombre: { contains: term } } },
-        { paciente: { apellido: { contains: term } } },
-        { paciente: { identidad: { contains: term } } },
-        { consultorio: { nombre: { contains: term } } },
-        { medico: { empleado: { nombre: { contains: term } } } },
-        { medico: { empleado: { apellido: { contains: term } } } },
-      ],
-    });
-  }
-
-  return and.length ? { AND: and } : {};
-}
-
-function buildFechaRangeFilter(
-  from?: string,
-  to?: string
-): Prisma.CitaWhereInput | undefined {
-  if (!from && !to) return undefined;
-
-  const fechaHora: Prisma.DateTimeFilter = {};
-
-  if (from) {
-    const start = new Date(from + "T00:00:00.000");
-    fechaHora.gte = start;
-  }
-
-  if (to) {
-    const end = new Date(to + "T23:59:59.999");
-    fechaHora.lte = end;
-  }
-
-  return { fechaHora };
-}
-
-function normalizeAppointmentDate(fechaHora: Date): Date {
-  const normalizedDate = new Date(fechaHora);
-  normalizedDate.setSeconds(0, 0);
-  return normalizedDate;
-}
-
-async function findCitaBySlot(fechaHora: Date, excludeId?: string) {
-  const slotStart = normalizeAppointmentDate(fechaHora);
-  const slotEnd = new Date(slotStart);
-  slotEnd.setMinutes(slotEnd.getMinutes() + 1);
-
-  return prisma.cita.findFirst({
-    where: await tenantWhere<Prisma.CitaWhereInput>({
-      fechaHora: {
-        gte: slotStart,
-        lt: slotEnd,
-      },
-      ...(excludeId && { id: { not: excludeId } }),
-    }),
-    select: {
-      id: true,
-    },
-  });
-}
-
-
-/**
- * Obtiene citas para calendario en un rango sin paginacion
- */
-export async function getCitasPorRango({
-  from,
-  to,
-}: {
-  from: Date;
-  to: Date;
-}): Promise<Cita[]> {
-  try {
-    const records = await prisma.cita.findMany({
-      where: await tenantWhere<Prisma.CitaWhereInput>({
-        fechaHora: {
-          gte: from,
-          lte: to,
-        },
-      }),
-      orderBy: { fechaHora: "asc" },
-      include: {
-        paciente: {
-          select: {
-            id: true,
-            nombre: true,
-            apellido: true,
-            identidad: true,
-          },
-        },
-        medico: {
-          select: {
-            idEmpleado: true,
-            empleado: {
-              select: {
-                nombre: true,
-                apellido: true,
-              },
-            },
-          },
-        },
-        consultorio: {
-          select: {
-            id: true,
-            nombre: true,
-          },
-        },
-      },
-    });
-
-    return records.map((r) => ({
-      id: r.id,
-      pacienteId: r.pacienteId,
-      medicoId: r.medicoId,
-      consultorioId: r.consultorioId,
-      fechaHora: new Date(r.fechaHora),
-      estado: r.estado,
-      motivo: r.motivo,
-      observacion: r.observacion,
-      paciente: r.paciente,
-      medico: r.medico,
-      consultorio: r.consultorio,
-    }));
-  } catch (error) {
-    console.error("Error al obtener citas por rango:", error);
-    return [];
-  }
-}
+const esEstadoCita = (estado: string) => ESTADOS_CITA.some(({ value }) => value === estado);
 
 /**
  * Obtiene las citas de un paciente especifico
@@ -304,64 +72,6 @@ export async function getCitasByPaciente(pacienteId: string): Promise<Cita[]> {
   }
 }
 
-/**
- * Obtiene una cita por ID
- */
-export async function getCitaById(id: string): Promise<Cita | null> {
-  try {
-    const r = await prisma.cita.findFirst({
-      where: await tenantWhere<Prisma.CitaWhereInput>({ id }),
-      include: {
-        paciente: {
-          select: {
-            id: true,
-            nombre: true,
-            apellido: true,
-            identidad: true,
-          },
-        },
-        medico: {
-          select: {
-            idEmpleado: true,
-            empleado: {
-              select: {
-                nombre: true,
-                apellido: true,
-              },
-            },
-          },
-        },
-        consultorio: {
-          select: {
-            id: true,
-            nombre: true,
-          },
-        },
-      },
-    });
-
-    if (!r) return null;
-
-    return {
-      id: r.id,
-      pacienteId: r.pacienteId,
-      medicoId: r.medicoId,
-      consultorioId: r.consultorioId,
-      fechaHora: new Date(r.fechaHora),
-      estado: r.estado,
-      motivo: r.motivo,
-      observacion: r.observacion,
-      paciente: r.paciente,
-      medico: r.medico,
-      consultorio: r.consultorio,
-    };
-  } catch (error) {
-    console.error(`Error al obtener cita con ID ${id}:`, error);
-    return null;
-  }
-}
-
-
 export async function getSeguimientoContextoParaCita(seguimientoId: string): Promise<
   | {
       id: string;
@@ -401,97 +111,6 @@ export async function getSeguimientoContextoParaCita(seguimientoId: string): Pro
 }
 
 /**
- * Crea una nueva cita
- */
-export async function createCita(
-  data: Cita,
-  options?: { sendEmailToPaciente?: boolean }
-): Promise<{ success: true; data: Cita } | { success: false; error: string }> {
-  try {
-  await requirePermission("crear_citas");
-    const validatedData = CitaSchema.parse({
-      ...data,
-      estado: data.estado || "programada",
-    });
-
-    const fechaHora = normalizeAppointmentDate(new Date(validatedData.fechaHora));
-    const citaExistente = await findCitaBySlot(fechaHora);
-    if (citaExistente) {
-      return {
-        success: false,
-        error: "Ya existe una cita agendada para la fecha y hora seleccionada.",
-      };
-    }
-
-    const id = randomUUID();
-    const r = await prisma.cita.create({
-      data: await withTenantData({
-        id: id,
-        pacienteId: validatedData.pacienteId,
-        medicoId: validatedData.medicoId,
-        consultorioId: validatedData.consultorioId,
-        fechaHora,
-        estado: validatedData.estado,
-        motivo: validatedData.motivo,
-        observacion: validatedData.observacion,
-      }),
-      include: {
-        paciente: { select: { nombre: true, apellido: true, correo: true } },
-        medico: { include: { empleado: { select: { nombre: true, apellido: true } } } },
-        consultorio: { select: { nombre: true } },
-      },
-    });
-
-    if (options?.sendEmailToPaciente) {
-      if (!r.paciente?.correo) {
-        return { success: false, error: "El paciente no tiene correo registrado para enviar la cita." };
-      }
-
-      const doctorName = `${r.medico?.empleado?.nombre ?? ""} ${r.medico?.empleado?.apellido ?? ""}`.trim() || await resolveDoctorSenderName();
-      const { clinicLogoBase64, tenantName } = await getTenantEmailBranding();
-      const emailService = new EmailService();
-
-      await emailService.sendMail({
-        to: r.paciente.correo,
-        from: buildDoctorFromAddress(doctorName),
-        subject: `Confirmación de cita - Dr(a). ${doctorName}`,
-        html: generateAppointmentEmailHtml({
-          pacienteNombre: `${r.paciente.nombre} ${r.paciente.apellido}`,
-          medicoNombre: doctorName,
-          consultorioNombre: r.consultorio.nombre,
-          fechaHora: new Date(r.fechaHora),
-          motivo: r.motivo,
-          observacion: r.observacion,
-          clinicLogoBase64,
-          tenantName,
-        }),
-      });
-    }
-
-    const result = {
-      id: r.id,
-      pacienteId: r.pacienteId,
-      medicoId: r.medicoId,
-      consultorioId: r.consultorioId,
-      fechaHora: new Date(r.fechaHora),
-      estado: r.estado,
-      motivo: r.motivo,
-      observacion: r.observacion,
-    };
-
-    revalidatePath("/citas");
-
-    return { success: true, data: result };
-  } catch (error) {
-    console.error("Error al crear cita:", error);
-    if (error instanceof Error) {
-      return { success: false, error: error.message };
-    }
-    return { success: false, error: "Error desconocido al crear cita" };
-  }
-}
-
-/**
  * Actualiza una cita existente
  */
 export async function updateCita(
@@ -510,17 +129,32 @@ export async function updateCita(
         ? normalizeAppointmentDate(new Date(validatedData.fechaHora))
         : undefined;
 
-    const existing = await prisma.cita.findFirst({ where: await tenantWhere<Prisma.CitaWhereInput>({ id }) });
+    const existing = await prisma.cita.findFirst({
+      where: await tenantWhere<Prisma.CitaWhereInput>({ id }),
+      include: { consulta: { select: { id: true } } },
+    });
     if (!existing) return { success: false, error: "Cita no encontrada en la clínica" };
+    if (validatedData.estado !== undefined && validatedData.estado !== existing.estado && !esEstadoCita(validatedData.estado)) {
+      return { success: false, error: "Ese estado no existe para una cita" };
+    }
+
+    const { pacienteId, medicoId, consultorioId } = validatedData;
+    // La consulta es del paciente que se atendió: cambiarlo pasaría su historial a otra persona.
+    if (existing.consulta && pacienteId && pacienteId !== existing.pacienteId) {
+      return { success: false, error: "Esta cita ya tiene una consulta guardada, así que no se puede cambiar de paciente." };
+    }
+    const [paciente, medico, consultorio] = await Promise.all([
+      pacienteId ? prisma.paciente.count({ where: await tenantWhere<Prisma.PacienteWhereInput>({ id: pacienteId }) }) : 1,
+      medicoId ? prisma.medico.count({ where: await tenantWhere<Prisma.MedicoWhereInput>({ idEmpleado: medicoId }) }) : 1,
+      consultorioId ? prisma.consultorio.count({ where: await tenantWhere<Prisma.ConsultorioWhereInput>({ id: consultorioId }) }) : 1,
+    ]);
+    if (!paciente) return { success: false, error: "No se encontró al paciente. Elígelo otra vez." };
+    if (!medico) return { success: false, error: "No se encontró a quien atiende. Elige otra vez." };
+    if (!consultorio) return { success: false, error: "No se encontró el consultorio. Elige otra vez." };
 
     if (fechaHora) {
-      const citaExistente = await findCitaBySlot(fechaHora, id);
-      if (citaExistente) {
-        return {
-          success: false,
-          error: "Ya existe una cita agendada para la fecha y hora seleccionada.",
-        };
-      }
+      const choque = await buscarChoque(fechaHora, id);
+      if (choque) return { success: false, error: choque };
     }
 
     const r = await prisma.cita.update({
@@ -574,9 +208,19 @@ export async function deleteCita(
       return { success: false, error: "ID de la cita es requerido" };
     }
 
-    await prisma.cita.deleteMany({
-      where: await tenantWhere<Prisma.CitaWhereInput>({ id }),
+    const error = await prisma.$transaction(async (tx) => {
+      const cita = await tx.cita.findFirst({
+        where: await tenantWhere<Prisma.CitaWhereInput>({ id }),
+        select: { id: true, consulta: { select: { id: true } } },
+      });
+      if (!cita) return "Cita no encontrada en la clínica";
+      // Borrar la cita borraría también la consulta: diagnóstico, odontograma, servicios y productos.
+      if (cita.consulta) return "Esta cita tiene una consulta guardada y no se puede eliminar, para no perder el historial del paciente.";
+      await tx.solicitudCitaPublica.updateMany({ where: await tenantWhere<Prisma.SolicitudCitaPublicaWhereInput>({ citaId: id }), data: { citaId: null } });
+      await tx.cita.delete({ where: { id: cita.id } });
+      return null;
     });
+    if (error) return { success: false, error };
 
     revalidatePath("/citas");
 
@@ -602,6 +246,8 @@ export async function cambiarEstadoCita(
     if (!id) {
       return { success: false, error: "ID de la cita es requerido" };
     }
+
+    if (!esEstadoCita(estado)) return { success: false, error: "Ese estado no existe para una cita" };
 
     const existing = await prisma.cita.findFirst({ where: await tenantWhere<Prisma.CitaWhereInput>({ id }) });
     if (!existing) return { success: false, error: "Cita no encontrada en la clínica" };

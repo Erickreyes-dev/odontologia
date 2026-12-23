@@ -255,7 +255,8 @@ console.log("🚀 ~ PlanFormulario ~ form:", form.formState.defaultValues)
 
         const result = await createPlanTratamiento(planData, { sendEmailToPaciente });
         if (result.success) {
-          toast.success("Plan creado correctamente. Se generaron los seguimientos.");
+          if (result.warning) toast.warning(result.warning, { duration: 10000 });
+          else toast.success("Plan creado correctamente. Se generaron los seguimientos.");
           router.push("/planes-tratamiento");
           router.refresh();
         } else {
@@ -766,7 +767,7 @@ console.log("🚀 ~ PlanFormulario ~ form:", form.formState.defaultValues)
       </Card>
 
 
-      <div className="rounded-lg border border-dashed p-4">
+      {!isUpdate && <div className="rounded-lg border border-dashed p-4">
         <div className="flex items-start gap-3">
           <Checkbox
             id="enviarCorreoPlan"
@@ -782,7 +783,7 @@ console.log("🚀 ~ PlanFormulario ~ form:", form.formState.defaultValues)
             </p>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Botones */}
       <div className="flex justify-end gap-4">

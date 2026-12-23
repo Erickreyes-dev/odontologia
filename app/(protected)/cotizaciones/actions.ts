@@ -4,9 +4,10 @@ import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
-import { Cotizacion, CotizacionSchema } from "./schema";
+import { Cotizacion, CotizacionSchema, CotizacionServicio } from "./schema";
 import { Prisma } from "@/lib/generated/prisma";
-import { tenantWhere, withTenantData } from "@/lib/tenant-query";
+import { tenantWhere } from "@/lib/tenant-query";
+import { mensajeDeError } from "@/lib/mensaje-error";
 import { getTenantContext } from "@/lib/tenant";
 import { EmailService } from "@/lib/sendEmail";
 import { generateCotizacionEmailHtml } from "@/lib/templates/clinical-notifications";
@@ -148,209 +149,117 @@ export async function getCotizacionById(
 }
 
 /**
- * Crea una nueva cotización con sus detalles
+ * Crea una nueva cotización con sus detalles. Si el correo falla, la cotización ya está guardada: se avisa,
+ * pero no se devuelve error, para que nadie la cree otra vez.
  */
 export async function createCotizacion(
   data: Cotizacion,
   options?: { sendEmailToPaciente?: boolean }
-): Promise<{ success: true; data: Cotizacion } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
-  await requirePermission("crear_cotizaciones");
-    const validatedData = CotizacionSchema.parse(data);
-    const id = randomUUID();
+    await requirePermission("crear_cotizaciones");
+    const datos = CotizacionSchema.parse(data);
+    const detalles = datos.detalles ?? [];
     const { tenantId } = await getTenantContext();
+    const id = randomUUID();
 
-    // Calcular el total basado en los detalles
-    const total =
-      validatedData.detalles?.reduce(
-        (acc, d) => acc + d.precioUnitario * d.cantidad,
-        0
-      ) ?? 0;
-
-    const cotizacion = await prisma.cotizacion.create({
-      data: await withTenantData({
-        id,
-        pacienteId: validatedData.pacienteId,
-        fecha: validatedData.fecha,
-        estado: validatedData.estado,
-        total,
-        observacion: validatedData.observacion,
-        detalles: {
-          create:
-            validatedData.detalles?.map((d) => ({
-              id: randomUUID(),
-              tenantId,
-              servicioId: d.servicioId,
-              precioUnitario: d.precioUnitario,
-              cantidad: d.cantidad,
-              observacion: d.observacion,
-            })) ?? [],
+    await prisma.$transaction(async (tx) => {
+      await validarCotizacion(tx, datos.pacienteId, detalles);
+      await tx.cotizacion.create({
+        data: {
+          id,
+          tenantId,
+          pacienteId: datos.pacienteId,
+          fecha: datos.fecha,
+          estado: datos.estado,
+          total: sumarDetalles(detalles),
+          observacion: datos.observacion,
+          detalles: { create: filasDeDetalle(detalles, tenantId) },
         },
-      }),
-      include: {
-        paciente: true,
-        detalles: {
-          include: {
-            servicio: true,
-          },
-        },
-      },
+      });
     });
 
-    if (options?.sendEmailToPaciente) {
-      if (!cotizacion.paciente.correo) {
-        return { success: false, error: "El paciente no tiene correo registrado para enviar la cotización." };
-      }
-
-      const doctorName = await resolveDoctorSenderName();
-      const { clinicLogoBase64, tenantName } = await getTenantEmailBranding();
-      const emailService = new EmailService();
-      await emailService.sendMail({
-        to: cotizacion.paciente.correo,
-        from: buildDoctorFromAddress(doctorName),
-        subject: `Cotización dental - Dr(a). ${doctorName}`,
-        html: generateCotizacionEmailHtml({
-          pacienteNombre: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
-          medicoNombre: doctorName,
-          fecha: cotizacion.fecha,
-          total: Number(cotizacion.total),
-          currency: await getTenantCurrency(cotizacion.tenantId),
-          estado: cotizacion.estado,
-          servicios: cotizacion.detalles.map((d) => d.servicio.nombre),
-          clinicLogoBase64,
-          tenantName,
-        }),
-      });
-    }
-
     revalidatePath("/cotizaciones");
-    revalidatePath(`/pacientes/${validatedData.pacienteId}/perfil`);
+    revalidatePath(`/pacientes/${datos.pacienteId}/perfil`);
 
-    return {
-      success: true,
-      data: {
-        id: cotizacion.id,
-        pacienteId: cotizacion.pacienteId,
-        pacienteNombre: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
-        fecha: cotizacion.fecha,
-        estado: cotizacion.estado,
-        total: Number(cotizacion.total),
-        observacion: cotizacion.observacion,
-        detalles: cotizacion.detalles.map((d) => ({
-          id: d.id,
-          cotizacionId: d.cotizacionId,
-          servicioId: d.servicioId,
-          servicioNombre: d.servicio.nombre,
-          precioUnitario: Number(d.precioUnitario),
-          cantidad: d.cantidad,
-          observacion: d.observacion,
-        })),
-      },
-    };
+    if (options?.sendEmailToPaciente && !(await enviarCorreoCotizacion(id)).success) {
+      return { success: true, warning: "La cotización se guardó, pero el correo no se envió. Puedes reenviarlo desde la lista de cotizaciones." };
+    }
+    return { success: true };
   } catch (error) {
     console.error("Error al crear cotización:", error);
-    if (error instanceof Error) {
-      return { success: false, error: error.message };
-    }
-    return { success: false, error: "Error desconocido al crear cotización" };
+    return { success: false, error: mensajeDeError(error, "No se pudo crear la cotización. Intenta de nuevo.") };
+  }
+}
+
+const sumarDetalles = (detalles: CotizacionServicio[]) => detalles.reduce((total, d) => total + d.precioUnitario * d.cantidad, 0);
+
+const filasDeDetalle = (detalles: CotizacionServicio[], tenantId: string) =>
+  detalles.map((d) => ({
+    id: randomUUID(),
+    tenantId,
+    servicioId: d.servicioId,
+    precioUnitario: d.precioUnitario,
+    cantidad: d.cantidad,
+    observacion: d.observacion,
+  }));
+
+/** El paciente y los servicios deben ser de la clínica, y un servicio va una sola vez por cotización. */
+async function validarCotizacion(tx: Prisma.TransactionClient, pacienteId: string | undefined, detalles: CotizacionServicio[]) {
+  const servicioIds = [...new Set(detalles.map((d) => d.servicioId))];
+  if (servicioIds.length < detalles.length) throw new Error("Hay un servicio repetido. Déjalo una sola vez y sube la cantidad.");
+
+  if (pacienteId && !(await tx.paciente.count({ where: await tenantWhere<Prisma.PacienteWhereInput>({ id: pacienteId }) }))) {
+    throw new Error("El paciente no existe en esta clínica.");
+  }
+  if ((await tx.servicio.count({ where: await tenantWhere<Prisma.ServicioWhereInput>({ id: { in: servicioIds } }) })) < servicioIds.length) {
+    throw new Error("Uno de los servicios no existe en esta clínica.");
   }
 }
 
 /**
- * Actualiza una cotización existente
+ * Actualiza una cotización existente. Los servicios se cambian junto con el resto: si algo falla, queda como estaba.
  */
 export async function updateCotizacion(
   id: string,
   data: Partial<Cotizacion>
-): Promise<{ success: true; data: Cotizacion } | { success: false; error: string }> {
+): Promise<{ success: true } | { success: false; error: string }> {
   try {
-  await requirePermission("editar_cotizaciones");
-    if (!id) {
-      return { success: false, error: "ID de la cotización es requerido" };
-    }
-
+    await requirePermission("editar_cotizaciones");
+    const datos = CotizacionSchema.partial().parse(data);
     const { tenantId } = await getTenantContext();
 
-    // Calcular el total basado en los detalles
-    const total =
-      data.detalles?.reduce(
-        (acc, d) => acc + d.precioUnitario * d.cantidad,
-        0
-      ) ?? data.total ?? 0;
+    const pacienteIds = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM Cotizacion WHERE id = ${id} AND tenantId = ${tenantId} FOR UPDATE`;
+      const anterior = await tx.cotizacion.findFirst({ where: { id, tenantId }, select: { pacienteId: true } });
+      if (!anterior) throw new Error("La cotización ya no existe.");
+      await validarCotizacion(tx, datos.pacienteId, datos.detalles ?? []);
 
-    // Primero eliminamos los detalles existentes
-    const existing = await prisma.cotizacion.findFirst({ where: await tenantWhere<Prisma.CotizacionWhereInput>({ id }) });
-    if (!existing) return { success: false, error: "Cotización no encontrada en la clínica" };
-
-    await prisma.cotizacionServicio.deleteMany({
-      where: await tenantWhere<Prisma.CotizacionServicioWhereInput>({ cotizacionId: existing.id }),
-    });
-
-    // Luego actualizamos la cotización con los nuevos detalles
-    const cotizacion = await prisma.cotizacion.update({
-      where: { id: existing.id },
-      data: {
-        pacienteId: data.pacienteId,
-        fecha: data.fecha,
-        estado: data.estado,
-        total,
-        observacion: data.observacion,
-        detalles: {
-          create:
-            data.detalles?.map((d) => ({
-              id: randomUUID(),
-              tenantId,
-              servicioId: d.servicioId,
-              precioUnitario: d.precioUnitario,
-              cantidad: d.cantidad,
-              observacion: d.observacion,
-            })) ?? [],
+      if (datos.detalles) await tx.cotizacionServicio.deleteMany({ where: { cotizacionId: id, tenantId } });
+      const cotizacion = await tx.cotizacion.update({
+        where: { id },
+        data: {
+          pacienteId: datos.pacienteId,
+          fecha: datos.fecha,
+          estado: datos.estado,
+          observacion: datos.observacion,
+          ...(datos.detalles
+            ? { total: sumarDetalles(datos.detalles), detalles: { create: filasDeDetalle(datos.detalles, tenantId) } }
+            : {}),
         },
-      },
-      include: {
-        paciente: true,
-        detalles: {
-          include: {
-            servicio: true,
-          },
-        },
-      },
+        select: { pacienteId: true },
+      });
+      return new Set([anterior.pacienteId, cotizacion.pacienteId]);
     });
 
     revalidatePath("/cotizaciones");
     revalidatePath(`/cotizaciones/${id}/edit`);
-    revalidatePath(`/pacientes/${cotizacion.pacienteId}/perfil`);
+    for (const pacienteId of pacienteIds) revalidatePath(`/pacientes/${pacienteId}/perfil`);
 
-    return {
-      success: true,
-      data: {
-        id: cotizacion.id,
-        pacienteId: cotizacion.pacienteId,
-        pacienteNombre: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
-        fecha: cotizacion.fecha,
-        estado: cotizacion.estado,
-        total: Number(cotizacion.total),
-        observacion: cotizacion.observacion,
-        detalles: cotizacion.detalles.map((d) => ({
-          id: d.id,
-          cotizacionId: d.cotizacionId,
-          servicioId: d.servicioId,
-          servicioNombre: d.servicio.nombre,
-          precioUnitario: Number(d.precioUnitario),
-          cantidad: d.cantidad,
-          observacion: d.observacion,
-        })),
-      },
-    };
+    return { success: true };
   } catch (error) {
     console.error(`Error al actualizar cotización con ID ${id}:`, error);
-    if (error instanceof Error) {
-      return { success: false, error: error.message };
-    }
-    return {
-      success: false,
-      error: "Error desconocido al actualizar cotización",
-    };
+    return { success: false, error: mensajeDeError(error, "No se pudo guardar la cotización. No se cambió nada; intenta de nuevo.") };
   }
 }
 
@@ -422,9 +331,15 @@ export async function sendCotizacionEmail(
   id: string
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
-  await requirePermission("ver_cotizaciones");
-    if (!id) return { success: false, error: "ID de la cotización es requerido" };
+    await requirePermission("ver_cotizaciones");
+    return await enviarCorreoCotizacion(id);
+  } catch (error) {
+    return { success: false, error: mensajeDeError(error, "No se pudo enviar el correo.") };
+  }
+}
 
+async function enviarCorreoCotizacion(id: string): Promise<{ success: true } | { success: false; error: string }> {
+  try {
     const cotizacion = await prisma.cotizacion.findFirst({
       where: await tenantWhere<Prisma.CotizacionWhereInput>({ id }),
       include: {

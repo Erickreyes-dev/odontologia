@@ -154,7 +154,8 @@ export function CotizacionFormulario({
 
         const result = await createCotizacion(cotizacionData, { sendEmailToPaciente });
         if (result.success) {
-          toast.success("Cotización creada correctamente");
+          if (result.warning) toast.warning(result.warning, { duration: 10000 });
+          else toast.success("Cotización creada correctamente");
           router.push("/cotizaciones");
           router.refresh();
         } else {
@@ -573,7 +574,7 @@ export function CotizacionFormulario({
       </Card>
 
       {/* Botón Enviar */}
-      <div className="rounded-lg border border-dashed p-4">
+      {!isUpdate && <div className="rounded-lg border border-dashed p-4">
         <div className="flex items-start gap-3">
           <Checkbox
             id="enviarCorreoCotizacion"
@@ -589,7 +590,7 @@ export function CotizacionFormulario({
             </p>
           </div>
         </div>
-      </div>
+      </div>}
 
       <div className="flex justify-end">
         <Button type="submit" disabled={form.formState.isSubmitting}>

@@ -12,48 +12,82 @@ import {
 } from "./schema";
 import { PlanEstado, SeguimientoEstado } from "@/lib/generated/prisma";
 import { Prisma } from "@/lib/generated/prisma";
-import { tenantWhere, withTenantData } from "@/lib/tenant-query";
+import { tenantWhere } from "@/lib/tenant-query";
+import { mensajeDeError } from "@/lib/mensaje-error";
 import { getTenantContext } from "@/lib/tenant";
 import { EmailService } from "@/lib/sendEmail";
 import { generatePlanEmailHtml } from "@/lib/templates/clinical-notifications";
 import { getTenantEmailBranding } from "@/lib/tenant-branding";
 import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-mailer";
 
-/**
- * Genera seguimientos automáticamente para las etapas de un plan
- */
-async function generarSeguimientos(planId: string, pacienteId: string) {
-  const etapas = await prisma.planEtapa.findMany({
-    where: await tenantWhere<Prisma.PlanEtapaWhereInput>({ planId }),
-    orderBy: { orden: "asc" },
-  });
-  const plan = await prisma.planTratamiento.findFirst({
-    where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ id: planId }),
-  });
-  if (!plan || !plan.fechaInicio) return;
+type EtapaDatos = NonNullable<PlanTratamiento["etapas"]>[number];
 
-  const fechaBase = new Date(plan.fechaInicio);
-
-  for (const etapa of etapas) {
+/** Fechas de los seguimientos de cada etapa: una por repetición. Cada etapa empieza cuando termina la anterior. */
+function calcularFechas(fechaInicio: Date, etapas: EtapaDatos[]): Date[][] {
+  const base = new Date(fechaInicio);
+  return etapas.map((etapa) => {
     const repeticiones = etapa.repeticiones ?? 1;
     const intervalo = etapa.intervaloDias ?? 30;
+    const fechas = Array.from({ length: repeticiones }, (_, i) => {
+      const fecha = new Date(base);
+      fecha.setDate(fecha.getDate() + i * intervalo);
+      return fecha;
+    });
+    base.setDate(base.getDate() + repeticiones * intervalo);
+    return fechas;
+  });
+}
 
-    for (let i = 0; i < repeticiones; i++) {
-      const fechaProgramada = new Date(fechaBase);
-      fechaProgramada.setDate(fechaProgramada.getDate() + i * intervalo);
+const camposEtapa = (etapa: EtapaDatos, orden: number) => ({
+  nombre: etapa.nombre,
+  descripcion: etapa.descripcion ?? null,
+  orden,
+  intervaloDias: etapa.intervaloDias ?? null,
+  repeticiones: etapa.repeticiones ?? null,
+  programarCita: etapa.programarCita ?? true,
+  responsableMedicoId: etapa.responsableMedicoId ?? null,
+});
 
-      await prisma.seguimiento.create({
-        data: await withTenantData({
-          id: randomUUID(),
-          etapaId: etapa.id,
-          pacienteId,
-          fechaProgramada,
-          estado: "PENDIENTE" as SeguimientoEstado,
-        }),
-      });
+const serviciosDeEtapa = (etapa: EtapaDatos, tenantId: string) =>
+  etapa.servicios.map((servicio) => ({
+    id: randomUUID(),
+    tenantId,
+    servicioId: servicio.servicioId,
+    precioAplicado: servicio.precioAplicado,
+    cantidad: servicio.cantidad,
+  }));
+
+const seguimientosNuevos = (fechas: Date[], pacienteId: string, tenantId: string) =>
+  fechas.map((fechaProgramada) => ({ id: randomUUID(), tenantId, pacienteId, fechaProgramada, estado: "PENDIENTE" as SeguimientoEstado }));
+
+const etapaNueva = (etapa: EtapaDatos, orden: number, fechas: Date[], pacienteId: string, tenantId: string) => ({
+  id: randomUUID(),
+  tenantId,
+  ...camposEtapa(etapa, orden),
+  servicios: { create: serviciosDeEtapa(etapa, tenantId) },
+  seguimientos: { create: seguimientosNuevos(fechas, pacienteId, tenantId) },
+});
+
+/** El paciente, los médicos y los servicios deben ser de la clínica, y un servicio va una sola vez por etapa. */
+async function validarPlan(tx: Prisma.TransactionClient, plan: PlanTratamiento) {
+  const etapas = plan.etapas ?? [];
+  for (const etapa of etapas) {
+    if (new Set(etapa.servicios.map((s) => s.servicioId)).size < etapa.servicios.length) {
+      throw new Error(`La etapa "${etapa.nombre}" tiene un servicio repetido. Déjalo una sola vez y sube la cantidad.`);
     }
+  }
 
-    fechaBase.setDate(fechaBase.getDate() + (repeticiones * intervalo));
+  const paciente = await tx.paciente.count({ where: await tenantWhere<Prisma.PacienteWhereInput>({ id: plan.pacienteId }) });
+  if (!paciente) throw new Error("El paciente no existe en esta clínica.");
+
+  const medicoIds = [...new Set([plan.medicoResponsableId, ...etapas.map((e) => e.responsableMedicoId)].filter((id): id is string => Boolean(id)))];
+  if ((await tx.medico.count({ where: await tenantWhere<Prisma.MedicoWhereInput>({ idEmpleado: { in: medicoIds } }) })) < medicoIds.length) {
+    throw new Error("El médico elegido no existe en esta clínica.");
+  }
+
+  const servicioIds = [...new Set(etapas.flatMap((e) => e.servicios.map((s) => s.servicioId)))];
+  if ((await tx.servicio.count({ where: await tenantWhere<Prisma.ServicioWhereInput>({ id: { in: servicioIds } }) })) < servicioIds.length) {
+    throw new Error("Uno de los servicios no existe en esta clínica.");
   }
 }
 
@@ -161,168 +195,178 @@ export async function getPlanById(id: string): Promise<PlanTratamiento | null> {
 }
 
 /**
- * Crea un nuevo plan de tratamiento con sus etapas
+ * Crea un nuevo plan de tratamiento con sus etapas y seguimientos. Si el correo falla, el plan ya está guardado:
+ * se avisa, pero no se devuelve error, para que nadie lo cree otra vez.
  */
 export async function createPlanTratamiento(
   data: PlanTratamiento,
   options?: { sendEmailToPaciente?: boolean }
-): Promise<{ success: true; data: PlanTratamiento } | { success: false; error: string }> {
+): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
-  await requirePermission("crear_planes_tratamiento");
-    const validatedData = PlanTratamientoSchema.parse(data);
-    const planId = randomUUID();
+    await requirePermission("crear_planes_tratamiento");
+    const datos = PlanTratamientoSchema.parse(data);
     const { tenantId } = await getTenantContext();
+    const planId = randomUUID();
+    const etapas = datos.etapas ?? [];
+    const fechas = calcularFechas(datos.fechaInicio, etapas);
 
-    const plan = await prisma.planTratamiento.create({
-      data: await withTenantData({
-        id: planId,
-        pacienteId: validatedData.pacienteId,
-        nombre: validatedData.nombre,
-        descripcion: validatedData.descripcion ?? null,
-        estado: (validatedData.estado ?? "ACTIVO") as PlanEstado,
-        fechaInicio: validatedData.fechaInicio,
-        fechaFin: validatedData.fechaFin ?? null,
-        medicoResponsableId: validatedData.medicoResponsableId ?? null,
-        etapas: {
-          create:
-            validatedData.etapas?.map((e, index) => ({
-              id: randomUUID(),
-              nombre: e.nombre,
-              descripcion: e.descripcion ?? null,
-              orden: e.orden ?? index + 1,
-              intervaloDias: e.intervaloDias ?? null,
-              repeticiones: e.repeticiones ?? null,
-              programarCita: e.programarCita ?? true,
-              tenantId,
-              responsableMedicoId: e.responsableMedicoId ?? null,
-              servicios: {
-                create: e.servicios.map((servicio) => ({
-                  id: randomUUID(),
-                  tenantId,
-                  servicioId: servicio.servicioId,
-                  precioAplicado: servicio.precioAplicado,
-                  cantidad: servicio.cantidad,
-                })),
-              },
-            })) ?? [],
+    await prisma.$transaction(async (tx) => {
+      await validarPlan(tx, datos);
+      await tx.planTratamiento.create({
+        data: {
+          id: planId,
+          tenantId,
+          pacienteId: datos.pacienteId,
+          nombre: datos.nombre,
+          descripcion: datos.descripcion ?? null,
+          estado: datos.estado as PlanEstado,
+          fechaInicio: datos.fechaInicio,
+          fechaFin: datos.fechaFin ?? null,
+          medicoResponsableId: datos.medicoResponsableId ?? null,
+          etapas: { create: etapas.map((etapa, i) => etapaNueva(etapa, i + 1, fechas[i], datos.pacienteId, tenantId)) },
         },
-      }),
-      include: {
-        paciente: true,
-        medicoResponsable: { include: { empleado: true } },
-        etapas: true,
-      },
-    });
-
-    // Generar seguimientos
-    await generarSeguimientos(plan.id, plan.pacienteId);
-
-    if (options?.sendEmailToPaciente) {
-      if (!plan.paciente.correo) {
-        return { success: false, error: "El paciente no tiene correo registrado para enviar el plan." };
-      }
-
-      const doctorName = await resolveDoctorSenderName();
-      const { clinicLogoBase64, tenantName } = await getTenantEmailBranding();
-      const emailService = new EmailService();
-
-      await emailService.sendMail({
-        to: plan.paciente.correo,
-        from: buildDoctorFromAddress(doctorName),
-        subject: `Plan de tratamiento - Dr(a). ${doctorName}`,
-        html: generatePlanEmailHtml({
-          pacienteNombre: `${plan.paciente.nombre} ${plan.paciente.apellido}`,
-          medicoNombre: doctorName,
-          planNombre: plan.nombre,
-          fechaInicio: plan.fechaInicio,
-          estado: plan.estado,
-          etapas: (validatedData.etapas ?? []).map((etapa) => etapa.nombre),
-          clinicLogoBase64,
-          tenantName,
-        }),
       });
-    }
+    }, { timeout: 20000 });
 
     revalidatePath("/planes-tratamiento");
-    revalidatePath(`/pacientes/${plan.pacienteId}/perfil`);
+    revalidatePath(`/pacientes/${datos.pacienteId}/perfil`);
 
-    return { success: true, data: { ...plan, pacienteNombre: `${plan.paciente.nombre} ${plan.paciente.apellido}`, etapas: [], seguimientos: [] } };
+    if (options?.sendEmailToPaciente && !(await enviarCorreoPlan(planId)).success) {
+      return { success: true, warning: "El plan se guardó, pero el correo no se envió. Puedes reenviarlo desde la lista de planes." };
+    }
+    return { success: true };
   } catch (error) {
     console.error("Error al crear plan de tratamiento:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error desconocido" };
+    return { success: false, error: mensajeDeError(error, "No se pudo crear el plan. Intenta de nuevo.") };
   }
 }
 
 /**
- * Actualiza un plan de tratamiento
+ * Actualiza un plan de tratamiento. Las etapas que ya existían se conservan junto con sus seguimientos: lo realizado
+ * no se toca, y de lo pendiente solo se agrega, se quita o se cambia de fecha lo que haga falta.
  */
 export async function updatePlanTratamiento(
   id: string,
-  data: Partial<PlanTratamiento>
-): Promise<{ success: true; data: PlanTratamiento } | { success: false; error: string }> {
+  data: PlanTratamiento
+): Promise<{ success: true } | { success: false; error: string }> {
   try {
-  await requirePermission("editar_planes_tratamiento");
-    if (!id) return { success: false, error: "ID del plan es requerido" };
+    await requirePermission("editar_planes_tratamiento");
+    const datos = PlanTratamientoSchema.parse(data);
     const { tenantId } = await getTenantContext();
+    const etapas = datos.etapas ?? [];
+    const fechas = calcularFechas(datos.fechaInicio, etapas);
 
-    // Eliminar etapas existentes y sus seguimientos
-    await prisma.planEtapa.deleteMany({ where: await tenantWhere<Prisma.PlanEtapaWhereInput>({ planId: id }) });
-
-    const existingPlan = await prisma.planTratamiento.findFirst({
-      where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ id }),
-      select: { id: true },
-    });
-
-    if (!existingPlan) return { success: false, error: "Plan no válido para este tenant" };
-
-    const plan = await prisma.planTratamiento.update({
-      where: { id: existingPlan.id },
-      data: {
-        pacienteId: data.pacienteId,
-        nombre: data.nombre,
-        descripcion: data.descripcion ?? null,
-        estado: (data.estado ?? "ACTIVO") as PlanEstado,
-        fechaInicio: data.fechaInicio,
-        fechaFin: data.fechaFin ?? null,
-        medicoResponsableId: data.medicoResponsableId ?? null,
-        etapas: {
-          create:
-            data.etapas?.map((e, index) => ({
-              id: randomUUID(),
-              nombre: e.nombre,
-              descripcion: e.descripcion ?? null,
-              orden: e.orden ?? index + 1,
-              intervaloDias: e.intervaloDias ?? null,
-              repeticiones: e.repeticiones ?? null,
-              programarCita: e.programarCita ?? true,
-              tenantId,
-              responsableMedicoId: e.responsableMedicoId ?? null,
-              servicios: {
-                create: e.servicios.map((servicio) => ({
-                  id: randomUUID(),
-                  tenantId,
-                  servicioId: servicio.servicioId,
-                  precioAplicado: servicio.precioAplicado,
-                  cantidad: servicio.cantidad,
-                })),
-              },
-            })) ?? [],
+    const pacienteAnterior = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM PlanTratamiento WHERE id = ${id} AND tenantId = ${tenantId} FOR UPDATE`;
+      const plan = await tx.planTratamiento.findFirst({
+        where: { id, tenantId },
+        include: {
+          etapas: { include: { seguimientos: { orderBy: { fechaProgramada: "asc" } } } },
+          _count: { select: { financiamientos: true, ordenesCobro: true } },
         },
-      },
-      include: { paciente: true, medicoResponsable: { include: { empleado: true } }, etapas: true },
-    });
+      });
+      if (!plan) throw new Error("El plan ya no existe.");
+      await validarPlan(tx, datos);
 
-    if (data.pacienteId) await generarSeguimientos(id, data.pacienteId);
+      if (datos.pacienteId !== plan.pacienteId) {
+        const conAvances = plan.etapas.some((e) => e.seguimientos.some((s) => s.estado !== "PENDIENTE" || s.citaId));
+        if (conAvances || plan._count.financiamientos || plan._count.ordenesCobro) {
+          throw new Error("Este plan ya tiene citas, avances o cobros, así que no se puede pasar a otro paciente. Crea un plan nuevo.");
+        }
+      }
+
+      const anteriores = new Map(plan.etapas.map((etapa) => [etapa.id, etapa]));
+      const conservadas = new Set(etapas.map((e) => e.id).filter((etapaId): etapaId is string => Boolean(etapaId && anteriores.has(etapaId))));
+
+      for (const etapa of plan.etapas.filter((e) => !conservadas.has(e.id))) {
+        if (etapa.seguimientos.some((s) => s.estado !== "PENDIENTE")) {
+          throw new Error(`La etapa "${etapa.nombre}" ya tiene seguimientos realizados y no se puede quitar.`);
+        }
+        await tx.planEtapa.delete({ where: { id: etapa.id } });
+      }
+
+      // El orden no se puede repetir dentro del plan: se apartan los números actuales antes de asignar los nuevos.
+      await tx.planEtapa.updateMany({ where: { planId: id, tenantId }, data: { orden: { increment: 10000 } } });
+
+      const usadas = new Set<string>();
+      for (const [i, etapa] of etapas.entries()) {
+        const anterior = etapa.id && !usadas.has(etapa.id) ? anteriores.get(etapa.id) : undefined;
+        if (!anterior) {
+          await tx.planEtapa.create({ data: { ...etapaNueva(etapa, i + 1, fechas[i], datos.pacienteId, tenantId), planId: id } });
+          continue;
+        }
+        usadas.add(anterior.id);
+
+        await tx.planEtapaServicio.deleteMany({ where: { etapaId: anterior.id, tenantId } });
+        await tx.planEtapa.update({
+          where: { id: anterior.id },
+          data: { ...camposEtapa(etapa, i + 1), servicios: { create: serviciosDeEtapa(etapa, tenantId) } },
+        });
+        await ajustarSeguimientos(tx, anterior, etapa.nombre, fechas[i], datos.pacienteId, tenantId);
+      }
+
+      await tx.planTratamiento.update({
+        where: { id },
+        data: {
+          pacienteId: datos.pacienteId,
+          nombre: datos.nombre,
+          descripcion: datos.descripcion ?? null,
+          estado: datos.estado as PlanEstado,
+          fechaInicio: datos.fechaInicio,
+          fechaFin: datos.fechaFin ?? null,
+          medicoResponsableId: datos.medicoResponsableId ?? null,
+        },
+      });
+      return plan.pacienteId;
+    }, { timeout: 20000 });
 
     revalidatePath("/planes-tratamiento");
     revalidatePath(`/planes-tratamiento/${id}`);
-    revalidatePath(`/pacientes/${plan.pacienteId}/perfil`);
+    for (const pacienteId of new Set([pacienteAnterior, datos.pacienteId])) revalidatePath(`/pacientes/${pacienteId}/perfil`);
 
-    return { success: true, data: { ...plan, pacienteNombre: `${plan.paciente.nombre} ${plan.paciente.apellido}`, etapas: [], seguimientos: [] } };
+    return { success: true };
   } catch (error) {
     console.error(`Error al actualizar plan con ID ${id}:`, error);
-    return { success: false, error: error instanceof Error ? error.message : "Error desconocido al actualizar plan" };
+    return { success: false, error: mensajeDeError(error, "No se pudo guardar el plan. No se cambió nada; intenta de nuevo.") };
   }
+}
+
+/** Deja en la etapa un seguimiento por fecha, sin tocar los realizados. Si sobran, quita primero los pendientes sin cita. */
+async function ajustarSeguimientos(
+  tx: Prisma.TransactionClient,
+  etapa: { id: string; seguimientos: { id: string; estado: SeguimientoEstado; citaId: string | null; pacienteId: string; fechaProgramada: Date }[] },
+  nombre: string,
+  fechas: Date[],
+  pacienteId: string,
+  tenantId: string
+) {
+  const pendiente = { tenantId, estado: "PENDIENTE" as SeguimientoEstado };
+  const sobran = Math.max(etapa.seguimientos.length - fechas.length, 0);
+  const quitar = etapa.seguimientos
+    .filter((s) => s.estado === "PENDIENTE")
+    .reverse()
+    .sort((a, b) => Number(Boolean(a.citaId)) - Number(Boolean(b.citaId)))
+    .slice(0, sobran)
+    .map((s) => s.id);
+  if (quitar.length < sobran) {
+    const realizados = etapa.seguimientos.length - quitar.length;
+    throw new Error(`La etapa "${nombre}" ya tiene ${realizados} seguimientos realizados: no puede tener menos repeticiones que esas.`);
+  }
+
+  if (quitar.length) {
+    const { count } = await tx.seguimiento.deleteMany({ where: { ...pendiente, id: { in: quitar } } });
+    if (count < quitar.length) throw new Error("Alguien acaba de cambiar este plan. Vuelve a abrirlo y repite el cambio.");
+  }
+
+  const quedan = etapa.seguimientos.filter((s) => !quitar.includes(s.id));
+  for (const [i, seguimiento] of quedan.entries()) {
+    if (seguimiento.estado !== "PENDIENTE") continue;
+    if (seguimiento.fechaProgramada.getTime() === fechas[i].getTime() && seguimiento.pacienteId === pacienteId) continue;
+    await tx.seguimiento.updateMany({ where: { ...pendiente, id: seguimiento.id }, data: { fechaProgramada: fechas[i], pacienteId } });
+  }
+
+  const faltan = seguimientosNuevos(fechas.slice(quedan.length), pacienteId, tenantId);
+  if (faltan.length) await tx.seguimiento.createMany({ data: faltan.map((s) => ({ ...s, etapaId: etapa.id })) });
 }
 
 /**
@@ -370,9 +414,15 @@ export async function sendPlanTratamientoEmail(
   id: string
 ): Promise<{ success: true } | { success: false; error: string }> {
   try {
-  await requirePermission("ver_planes_tratamiento");
-    if (!id) return { success: false, error: "ID del plan es requerido" };
+    await requirePermission("ver_planes_tratamiento");
+    return await enviarCorreoPlan(id);
+  } catch (error) {
+    return { success: false, error: mensajeDeError(error, "No se pudo enviar el correo.") };
+  }
+}
 
+async function enviarCorreoPlan(id: string): Promise<{ success: true } | { success: false; error: string }> {
+  try {
     const plan = await prisma.planTratamiento.findFirst({
       where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ id }),
       include: {
@@ -431,7 +481,8 @@ export async function updateSeguimiento(
 
     await prisma.seguimiento.update({
       where: { id: seguimiento.id },
-      data: { estado: data.estado, fechaRealizada: data.fechaRealizada ?? null, nota: data.nota ?? null, citaId: data.citaId ?? null },
+      // Lo que no se envía no se toca: cambiar solo la nota no debe separar el seguimiento de su cita.
+      data: { estado: data.estado, fechaRealizada: data.fechaRealizada, nota: data.nota, citaId: data.citaId },
     });
     revalidatePath("/planes-tratamiento");
     revalidatePath(`/planes-tratamiento/${seguimiento.etapa.planId}`);

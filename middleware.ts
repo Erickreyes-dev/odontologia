@@ -225,6 +225,7 @@ export async function middleware(req: NextRequest) {
     "/promociones",
     "/profile",
     "/mi-clinica",
+    "/ajustes",
     "/configuracion-inicial",
     "/billing",
     "/suscripcion",

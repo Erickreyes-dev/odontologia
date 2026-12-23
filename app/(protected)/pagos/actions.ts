@@ -24,7 +24,8 @@ import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-ma
 import { generatePagoEmailHtml } from "@/lib/templates/clinical-notifications";
 import { getTenantEmailBranding } from "@/lib/tenant-branding";
 import { formatWhatsappDate, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
-import { syncIngresoFromPago } from "@/lib/accounting/sync";
+import { quitarIngresos, syncIngresoFromPago } from "@/lib/accounting/sync";
+import { bloquearOrden } from "@/lib/cobros";
 import { getTenantContext } from "@/lib/tenant";
 import { formatMoneyAmount } from "@/lib/currency-format";
 import { getTenantCurrency } from "@/lib/tenant-currency";
@@ -86,18 +87,29 @@ async function calcularMontoPendientePlan(planTratamientoId: string): Promise<nu
   return Math.max(totalPlan - totalPagadoSinFinanciamiento, 0);
 }
 
+/** Siguiente número del año. Sigue al más alto, no a la cantidad: si falta uno, contar daría un número repetido. */
 async function generarNumeroRecibo(tx: Prisma.TransactionClient): Promise<string> {
-  const actualYear = new Date().getFullYear();
-  const conteo = await tx.recibo.count({
-    where: await tenantWhere<Prisma.ReciboWhereInput>({
-      fechaEmision: {
-        gte: new Date(actualYear, 0, 1),
-        lte: new Date(actualYear, 11, 31, 23, 59, 59, 999),
-      },
-    }),
+  const prefijo = `REC-${new Date().getFullYear()}-`;
+  const ultimo = await tx.recibo.findFirst({
+    where: await tenantWhere<Prisma.ReciboWhereInput>({ numero: { startsWith: prefijo } }),
+    orderBy: { numero: "desc" },
+    select: { numero: true },
   });
+  const anterior = Number(ultimo?.numero.slice(prefijo.length) ?? 0) || 0;
+  return `${prefijo}${String(anterior + 1).padStart(6, "0")}`;
+}
 
-  return `REC-${actualYear}-${String(conteo + 1).padStart(6, "0")}`;
+/** Dos cobros en el mismo instante pueden tomar el mismo número de recibo. El segundo no se guarda y se intenta de nuevo. */
+async function reintentarSiChoca<T>(cobrar: () => Promise<T>, intentos = 4): Promise<T> {
+  try {
+    return await cobrar();
+  } catch (error) {
+    const choque =
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      (error.code === "P2034" || (error.code === "P2002" && String(error.meta?.target).includes("numero")));
+    if (!choque || intentos <= 1) throw error;
+    return reintentarSiChoca(cobrar, intentos - 1);
+  }
 }
 
 async function recalcularSaldoFinanciamiento(
@@ -121,27 +133,6 @@ async function recalcularSaldoFinanciamiento(
       estado: nuevoSaldo <= 0 ? FinanciamientoEstado.PAGADO : FinanciamientoEstado.ACTIVO,
     },
   });
-}
-
-async function eliminarIngresoDePagoRevertido(tx: Prisma.TransactionClient, pagoId: string): Promise<void> {
-  const ingreso = await tx.ingreso.findUnique({
-    where: { pagoId },
-    include: { honorarios: { select: { id: true } } },
-  });
-
-  if (!ingreso) return;
-
-  const honorarioIds = ingreso.honorarios.map((honorario) => honorario.id);
-  if (honorarioIds.length > 0) {
-    await tx.egreso.deleteMany({
-      where: await tenantWhere<Prisma.EgresoWhereInput>({
-        referenciaTipo: "HONORARIO",
-        referenciaId: { in: honorarioIds },
-      }),
-    });
-  }
-
-  await tx.ingreso.delete({ where: { id: ingreso.id } });
 }
 
 async function crearReciboPago(tx: Prisma.TransactionClient, payload: {
@@ -363,7 +354,8 @@ export async function createPago(
     const validated = CreatePagoSchema.parse(data);
     const monto = validated.monto;
 
-    const pago = await prisma.$transaction(async (tx) => {
+    const pago = await reintentarSiChoca(() => prisma.$transaction(async (tx) => {
+      await bloquearOrden(tx, validated.ordenCobroId);
       const orden = await tx.ordenDeCobro.findFirst({
         where: await tenantWhere<Prisma.OrdenDeCobroWhereInput>({ id: validated.ordenCobroId }),
         include: {
@@ -401,8 +393,9 @@ export async function createPago(
       }
 
       const montoPrevio = pagoExistente?.esAbono ? Number(pagoExistente.monto) : 0;
-      const totalPagado = montoPrevio + monto;
-      const saldoOrden = Math.max(Number(orden.monto) - montoPrevio, 0);
+      // En centavos: sumar decimales puede dejar 99.99999 y tomar por abono un pago completo.
+      const totalPagado = Math.round((montoPrevio + monto) * 100) / 100;
+      const saldoOrden = Math.max(Math.round((Number(orden.monto) - montoPrevio) * 100) / 100, 0);
       const esAbono = totalPagado < Number(orden.monto);
 
       if (monto > saldoOrden && saldoOrden > 0) {
@@ -448,6 +441,17 @@ export async function createPago(
         referenciaId?: string;
       }> = [];
 
+      // Lo abonado antes también cuenta para cubrir cuotas, menos lo que este mismo pago ya cubrió. Sin esto,
+      // completar un abono dejaba la cuota como pendiente aunque el paciente la hubiera pagado toda.
+      const cuotasYaCubiertas = orden.financiamientoId
+        ? await tx.cuotaFinanciamiento.findMany({
+            where: await tenantWhere<Prisma.CuotaFinanciamientoWhereInput>({ pagoId: pagoCreado.id }),
+            select: { monto: true },
+          })
+        : [];
+      const disponibleCuotas =
+        totalPagado - cuotasYaCubiertas.reduce((total, cuota) => total + Number(cuota.monto), 0);
+
       if (orden.financiamientoId && validated.cuotaId) {
         tipoConcepto = ReciboTipoConcepto.CUOTA_FINANCIAMIENTO;
         const cuota = await tx.cuotaFinanciamiento.findFirst({
@@ -459,7 +463,7 @@ export async function createPago(
           include: { financiamiento: true },
         });
 
-        if (cuota && Number(cuota.monto) <= monto) {
+        if (cuota && Number(cuota.monto) <= disponibleCuotas) {
           const montoCuota = Number(cuota.monto);
           cuotasAplicadas.push(cuota.numero);
           await tx.cuotaFinanciamiento.update({
@@ -489,12 +493,15 @@ export async function createPago(
           orderBy: { numero: "asc" },
           include: { financiamiento: true },
         });
+        if (cuotasPendientes.length === 0 && cuotasYaCubiertas.length === 0) {
+          throw new Error("Este financiamiento ya no tiene cuotas pendientes. Revisa si la orden está repetida y anúlala.");
+        }
 
-        let montoRestante = monto;
+        let montoRestante = disponibleCuotas;
         for (const cuota of cuotasPendientes) {
           if (montoRestante <= 0) break;
           const montoCuota = Number(cuota.monto);
-          if (montoRestante >= montoCuota) {
+          if (Math.round(montoRestante * 100) >= Math.round(montoCuota * 100)) {
             cuotasAplicadas.push(cuota.numero);
             await tx.cuotaFinanciamiento.update({
               where: { id: cuota.id },
@@ -509,7 +516,7 @@ export async function createPago(
             await recalcularSaldoFinanciamiento(tx, cuota.financiamientoId);
           }
         }
-        if (montoRestante < monto) {
+        if (montoRestante < disponibleCuotas) {
           await tx.pago.update({
             where: { id: pagoCreado.id },
             // Ajusta el update para reflejar correctamente el estado "APLICADO" si hubo aplicación parcial del pago
@@ -640,12 +647,11 @@ export async function createPago(
       }
 
       return { ...pagoCreado, estado: estadoFinal, ordenPacienteId: orden.pacienteId };
-    });
+    }));
 
     const pagoCompleto = await getPagoById(pago.id);
     if (pagoCompleto) {
       revalidatePath("/pagos");
-      revalidatePath("/ordenes-cobro");
       revalidatePath("/contabilidad/ingresos");
       revalidatePath("/contabilidad/honorarios");
       if (pago.ordenPacienteId) {
@@ -691,32 +697,6 @@ export async function getPagosByPaciente(
     return records.map((r) => mapPagoToWithRelations(r));
   } catch (error) {
     console.error("Error al obtener pagos del paciente:", error);
-    return [];
-  }
-}
-
-/**
- * Obtiene todos los pagos
- */
-export async function getPagos(): Promise<PagoWithRelations[]> {
-  try {
-    const records = await prisma.pago.findMany({
-      where: await tenantWhere<Prisma.PagoWhereInput>(),
-      include: {
-        ordenCobro: {
-          include: {
-            paciente: true,
-            financiamiento: true,
-          },
-        },
-        recibo: true,
-      },
-      orderBy: { fechaPago: "desc" },
-    });
-
-    return records.map((r) => mapPagoToWithRelations(r));
-  } catch (error) {
-    console.error("Error al obtener pagos:", error);
     return [];
   }
 }
@@ -896,57 +876,6 @@ export async function getFinanciamientoDetalle(
   }
 }
 
-/**
- * Obtiene todos los financiamientos (activos)
- */
-export async function getFinanciamientos(): Promise<FinanciamientoDetalle[]> {
-  try {
-    const records = await prisma.financiamiento.findMany({
-      where: await tenantWhere<Prisma.FinanciamientoWhereInput>(),
-      include: {
-        paciente: true,
-        cuotasFinanciamiento: { orderBy: { numero: "asc" } },
-      },
-      orderBy: { createAt: "desc" },
-    });
-
-    return records.map((r) => {
-      const cuotasPagadas = r.cuotasFinanciamiento.filter((c) => c.pagada);
-      const totalPagado =
-        Number(r.anticipo) +
-        cuotasPagadas.reduce((acc, c) => acc + Number(c.monto), 0);
-      return {
-        id: r.id,
-        pacienteId: r.pacienteId,
-        cotizacionId: r.cotizacionId,
-        planTratamientoId: r.planTratamientoId,
-        montoTotal: Number(r.montoTotal),
-        anticipo: Number(r.anticipo),
-        saldo: Number(r.saldo),
-        cuotas: r.cuotas,
-        interes: Number(r.interes),
-        fechaInicio: r.fechaInicio,
-        fechaFin: r.fechaFin,
-        estado: r.estado,
-        pacienteNombre: `${r.paciente.nombre} ${r.paciente.apellido}`,
-        cuotasLista: r.cuotasFinanciamiento.map((c) => ({
-          id: c.id,
-          financiamientoId: c.financiamientoId,
-          numero: c.numero,
-          monto: Number(c.monto),
-          fechaVencimiento: c.fechaVencimiento,
-          pagada: c.pagada,
-          fechaPago: toCentralAmericaTime(c.fechaPago),
-          pagoId: c.pagoId,
-        })),
-        totalPagado,
-      };
-    });
-  } catch (error) {
-    console.error("Error al obtener financiamientos:", error);
-    return [];
-  }
-}
 export async function getFinanciamientosPorPaciente( pacienteId: string): Promise<FinanciamientoDetalle[]> {
   try {
     const records = await prisma.financiamiento.findMany({
@@ -1011,14 +940,21 @@ export async function updatePagoFecha(
     const { pagoId, fechaPago } = UpdatePagoFechaSchema.parse(input);
     const pago = await prisma.pago.findFirst({
       where: await tenantWhere<Prisma.PagoWhereInput>({ id: pagoId }),
-      select: { id: true, ordenCobroId: true, ordenCobro: { select: { pacienteId: true } } },
+      select: { id: true, estado: true, ordenCobroId: true, ordenCobro: { select: { pacienteId: true } } },
     });
 
     if (!pago) return { success: false, error: "Pago no encontrado en la clínica." };
+    if (pago.estado === PagoEstado.REVERTIDO) return { success: false, error: "Este pago está revertido: su fecha ya no se puede cambiar." };
 
     await prisma.$transaction(async (tx) => {
       await tx.pago.update({ where: { id: pago.id }, data: { fechaPago } });
-      await tx.ordenDeCobro.update({ where: { id: pago.ordenCobroId }, data: { fechaPago } });
+      // Una orden con solo un abono sigue pendiente y no lleva fecha de pago.
+      await tx.ordenDeCobro.updateMany({
+        where: await tenantWhere<Prisma.OrdenDeCobroWhereInput>({ id: pago.ordenCobroId, estado: "PAGADA" }),
+        data: { fechaPago },
+      });
+      // Contabilidad cuenta el ingreso en el mes de esta fecha: debe moverse junto con el pago.
+      await tx.ingreso.updateMany({ where: await tenantWhere<Prisma.IngresoWhereInput>({ pagoId: pago.id }), data: { fecha: fechaPago } });
       await tx.cuotaFinanciamiento.updateMany({
         where: await tenantWhere<Prisma.CuotaFinanciamientoWhereInput>({ pagoId: pago.id }),
         data: { fechaPago },
@@ -1031,7 +967,8 @@ export async function updatePagoFecha(
 
     revalidatePath("/pagos");
     revalidatePath("/dashboard");
-    revalidatePath("/ordenes-cobro");
+    revalidatePath("/contabilidad/ingresos");
+    revalidatePath("/contabilidad/estado-resultados");
     if (pago.ordenCobro.pacienteId) revalidatePath(`/pacientes/${pago.ordenCobro.pacienteId}/perfil`);
     return { success: true };
   } catch (error) {
@@ -1048,17 +985,18 @@ export async function revertPago(
 ): Promise<{ success: true; warning?: string } | { success: false; error: string }> {
   try {
   await requirePermission("editar_pago");
-    const pago = await prisma.pago.findFirst({
-      where: await tenantWhere<Prisma.PagoWhereInput>({ id: pagoId }),
-      include: { cuotas: true, ordenCobro: true },
-    });
+    const buscado = await prisma.pago.findFirst({ where: await tenantWhere<Prisma.PagoWhereInput>({ id: pagoId }), select: { ordenCobroId: true } });
+    if (!buscado) return { success: false, error: "Pago no encontrado" };
 
-    if (!pago) return { success: false, error: "Pago no encontrado" };
-    if (pago.estado === PagoEstado.REVERTIDO) {
-      return { success: false, error: "El pago ya está revertido" };
-    }
+    const { pago, honorariosPagados } = await prisma.$transaction(async (tx) => {
+      await bloquearOrden(tx, buscado.ordenCobroId);
+      const pago = await tx.pago.findFirst({
+        where: await tenantWhere<Prisma.PagoWhereInput>({ id: pagoId }),
+        include: { cuotas: true, ordenCobro: true },
+      });
+      if (!pago) throw new Error("Pago no encontrado");
+      if (pago.estado === PagoEstado.REVERTIDO) throw new Error("El pago ya está revertido");
 
-    await prisma.$transaction(async (tx) => {
       if (pago.cuotas && pago.cuotas.length > 0 && pago.ordenCobro?.financiamientoId) {
         for (const cuota of pago.cuotas) {
           await tx.cuotaFinanciamiento.update({
@@ -1072,7 +1010,8 @@ export async function revertPago(
 
       await tx.ordenDeCobro.update({
         where: { id: pago.ordenCobroId },
-        data: { estado: "PENDIENTE", fechaPago: null },
+        // Una orden anulada sigue anulada: devolver un abono no debe revivir la deuda.
+        data: { estado: pago.ordenCobro.estado === "ANULADA" ? "ANULADA" : "PENDIENTE", fechaPago: null },
       });
 
       await tx.pago.update({
@@ -1080,11 +1019,13 @@ export async function revertPago(
         data: { estado: PagoEstado.REVERTIDO },
       });
 
-      await eliminarIngresoDePagoRevertido(tx, pagoId);
+      const ingreso = await tx.ingreso.findUnique({ where: { pagoId }, select: { id: true } });
+      const { tenantId } = await getTenantContext();
+      const honorariosPagados = ingreso ? await quitarIngresos(tx, tenantId, [ingreso.id]) : [];
+      return { pago, honorariosPagados };
     });
 
     revalidatePath("/pagos");
-    revalidatePath("/ordenes-cobro");
     revalidatePath("/dashboard");
     revalidatePath("/contabilidad/ingresos");
     revalidatePath("/contabilidad/honorarios");
@@ -1092,6 +1033,11 @@ export async function revertPago(
     revalidatePath("/contabilidad/estado-resultados");
     if (pago.ordenCobro?.pacienteId) {
       revalidatePath(`/pacientes/${pago.ordenCobro.pacienteId}/perfil`);
+    }
+    if (honorariosPagados.length) {
+      const currency = await getTenantCurrency(pago.tenantId);
+      const detalle = honorariosPagados.map((h) => `${h.doctor} (${formatMoneyAmount(h.monto, currency)})`).join(", ");
+      return { success: true, warning: `Pago revertido. El honorario de ${detalle} ya estaba pagado, así que ese gasto se conserva en Egresos.` };
     }
     return { success: true };
   } catch (error) {
@@ -1210,29 +1156,10 @@ export async function sendPagoWhatsapp(
 }
 
 /**
- * Obtiene pacientes activos para selects
- */
-export async function getPacientesActivos(): Promise<
-  { id: string; nombre: string; apellido: string }[]
-> {
-  try {
-    const pacientes = await prisma.paciente.findMany({
-      where: await tenantWhere<Prisma.PacienteWhereInput>({ activo: true }),
-      select: { id: true, nombre: true, apellido: true },
-      orderBy: { nombre: "asc" },
-    });
-    return pacientes;
-  } catch (error) {
-    console.error("Error al obtener pacientes:", error);
-    return [];
-  }
-}
-
-/**
  * Obtiene cotizaciones aceptadas para select
  */
 export async function getCotizacionesAceptadas(): Promise<
-  { id: string; total: number; pacienteNombre: string }[]
+  { id: string; total: number; pacienteId: string; pacienteNombre: string }[]
 > {
   try {
     const cotizaciones = await prisma.cotizacion.findMany({
@@ -1305,66 +1232,3 @@ export async function getPlanesActivos(): Promise<
 }
 
 
-export async function getCuotasPendientesResumen(): Promise<{
-  pacienteId: string;
-  pacienteNombre: string;
-  financiamientoId: string;
-  cuotasPendientes: {
-    id: string;
-    numero: number;
-    monto: number;
-    fechaVencimiento: Date;
-  }[];
-  totalPendiente: number;
-}[]> {
-  try {
-    const cuotas = await prisma.cuotaFinanciamiento.findMany({
-      where: await tenantWhere<Prisma.CuotaFinanciamientoWhereInput>({ pagada: false }),
-      include: {
-        financiamiento: {
-          include: {
-            paciente: {
-              select: { id: true, nombre: true, apellido: true },
-            },
-          },
-        },
-      },
-      orderBy: [{ fechaVencimiento: "asc" }],
-    });
-
-    const grouped = new Map<string, {
-      pacienteId: string;
-      pacienteNombre: string;
-      financiamientoId: string;
-      cuotasPendientes: { id: string; numero: number; monto: number; fechaVencimiento: Date }[];
-      totalPendiente: number;
-    }>();
-
-    cuotas.forEach((cuota) => {
-      const key = cuota.financiamientoId;
-      if (!grouped.has(key)) {
-        grouped.set(key, {
-          pacienteId: cuota.financiamiento.paciente.id,
-          pacienteNombre: `${cuota.financiamiento.paciente.nombre} ${cuota.financiamiento.paciente.apellido}`,
-          financiamientoId: cuota.financiamientoId,
-          cuotasPendientes: [],
-          totalPendiente: 0,
-        });
-      }
-
-      const item = grouped.get(key)!;
-      item.cuotasPendientes.push({
-        id: cuota.id,
-        numero: cuota.numero,
-        monto: Number(cuota.monto),
-        fechaVencimiento: cuota.fechaVencimiento,
-      });
-      item.totalPendiente += Number(cuota.monto);
-    });
-
-    return Array.from(grouped.values());
-  } catch (error) {
-    console.error("Error al obtener cuotas pendientes:", error);
-    return [];
-  }
-}

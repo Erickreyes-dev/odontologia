@@ -1,96 +1,79 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { getSession, getSessionPermisos } from "@/auth";
-import HeaderComponent from "@/components/HeaderComponent";
+import { getSession } from "@/auth";
 import NoAcceso from "@/components/noAccess";
-import { DollarSign } from "lucide-react";
-import {
-  getPagos,
-  getPacientesActivos,
-  getCotizacionesAceptadas,
-  getPlanesActivos,
-  getFinanciamientosPorPaciente,
-  getFinanciamientos,
-  getCuotasPendientesResumen,
-} from "./actions";
-import { PagosPageClient } from "./components/PagosPageClient";
-import { getOrdenesCobroPendientes } from "@/app/(protected)/ordenes-cobro/actions";
+import { diaEnZona } from "@/lib/fecha-clinica";
+import type { Prisma } from "@/lib/generated/prisma";
 import { prisma } from "@/lib/prisma";
+import { tenantWhere } from "@/lib/tenant-query";
+import { getZonaClinica } from "@/lib/zona-clinica";
+import { getCobradoHoy, getFinanciamientosFilas, getOrdenesAnuladas, getPagosRecibidos, getPorCobrar } from "./cobros-datos";
+import { PESTANAS } from "./cobros-tipos";
+import { CobrosClient } from "./components/CobrosClient";
 
-export default async function PagosPage({
+type Params = Partial<Record<"ver" | "pacienteId" | "buscar" | "pagina" | "orden" | "financiamiento", string | string[]>>;
 
-  searchParams,
-}: {
-  searchParams: Promise<{ pacienteId?: string }>;
-}) {
-  const permisos = await getSessionPermisos();
-  const session = await getSession();
+export default async function CobrosPage({ searchParams }: { searchParams: Promise<Params> }) {
+  const [params, session] = await Promise.all([searchParams, getSession()]);
+  const permisos = session?.Permiso ?? [];
 
-  if (!permisos?.includes("ver_pagos")) {
+  if (!session?.TenantId || !permisos.includes("ver_pagos")) {
     return <NoAcceso />;
   }
 
-  const params = await searchParams;
-  const pacienteIdFromUrl = params?.pacienteId;
+  const texto = (clave: keyof Params) => (typeof params[clave] === "string" ? params[clave] : "");
+  const pestana = PESTANAS.find((opcion) => opcion === texto("ver")) ?? "por-cobrar";
+  const buscar = texto("buscar").trim().slice(0, 100);
+  const zona = await getZonaClinica();
+  const hoy = diaEnZona(new Date(), zona);
 
-  // 1. Obtenemos los datos de las acciones
-  const [pagos, financiamientos, pacientes, rawCotizaciones, rawPlanes, ordenesCobro, cuotasPendientes] =
-    await Promise.all([
-      getPagos(),
-      pacienteIdFromUrl
-        ? getFinanciamientosPorPaciente(pacienteIdFromUrl)
-        : getFinanciamientos(),
-      getPacientesActivos(),
-      getCotizacionesAceptadas(),
-      getPlanesActivos(),
-      getOrdenesCobroPendientes(),
-      getCuotasPendientesResumen(),
-    ]);
-
-  // 2. Mapeamos para asegurar que pacienteId exista (si la base de datos no lo devuelve con ese nombre exacto)
-  // Nota: Ajusta 'c.pacienteId' o 'p.pacienteId' según el nombre real del campo en tu DB (ej. c.idPaciente)
-  const cotizaciones = rawCotizaciones.map((c: any) => ({
-    ...c,
-    pacienteId: c.pacienteId || "", // Asegura que el contrato de TS se cumpla
-  }));
-
-  const planes = rawPlanes.map((p: any) => ({
-    ...p,
-    pacienteId: p.pacienteId || "", // Asegura que el contrato de TS se cumpla
-  }));
-
-  const tenantContactInfo = session?.TenantId
-    ? await prisma.tenant.findUnique({
-        where: { id: session.TenantId },
-        select: { contactoCorreo: true, telefono: true },
+  const paciente = texto("pacienteId")
+    ? await prisma.paciente.findFirst({
+        where: await tenantWhere<Prisma.PacienteWhereInput>({ id: texto("pacienteId") }),
+        select: { id: true, nombre: true, apellido: true },
       })
     : null;
 
-  const clinicInfo = {
-    nombre: session?.TenantNombre ?? "Clínica",
-    correo: tenantContactInfo?.contactoCorreo ?? null,
-    telefono: tenantContactInfo?.telefono ?? null,
-  };
+  const [porCobrar, cobradoHoy, anuladas, pagos, clinica] = await Promise.all([
+    getPorCobrar(zona),
+    getCobradoHoy(hoy, zona),
+    pestana === "por-cobrar" ? getOrdenesAnuladas(zona) : [],
+    pestana === "pagos" ? getPagosRecibidos({ buscar, pacienteId: paciente?.id ?? "", pagina: Math.max(1, Math.trunc(Number(texto("pagina"))) || 1) }, zona) : null,
+    prisma.tenant.findUnique({ where: { id: session.TenantId }, select: { contactoCorreo: true, telefono: true } }),
+  ]);
+  const financiamientos = await getFinanciamientosFilas(porCobrar, zona);
+
+  const pedida = texto("orden")
+    ? `orden:${texto("orden")}`
+    : texto("financiamiento")
+      ? (financiamientos.find((fila) => fila.id === texto("financiamiento"))?.claveCobro ?? null)
+      : null;
+  const delPaciente = paciente && pestana === "por-cobrar" ? porCobrar.filter((fila) => fila.pacienteId === paciente.id) : [];
+  // Si el paciente debe una sola cosa, se abre directamente.
+  const cobrarAlEntrar = pedida ?? (delPaciente.length === 1 ? delPaciente[0].clave : null);
 
   return (
-    <div className="container mx-auto py-2">
-      <HeaderComponent
-        Icon={DollarSign}
-        description="Gestiona pagos y financiamientos de los pacientes."
-        screenName="Pagos y Financiamiento"
-      />
-
-      <PagosPageClient
-        pagos={pagos}
-        financiamientos={financiamientos}
-        pacientes={pacientes}
-        cotizaciones={cotizaciones} // Ahora tiene pacienteId
-        planes={planes}             // Ahora tiene pacienteId
-        ordenesCobro={ordenesCobro}
-        defaultPacienteId={pacienteIdFromUrl}
-        clinicInfo={clinicInfo}
-        cuotasPendientes={cuotasPendientes}
-        canEditPago={permisos.includes("editar_pago")}
-      />
+    <div className="-mx-2 -mb-2 min-h-[calc(100svh-3.75rem)] bg-slate-100/70 p-4 dark:bg-transparent">
+      <div className="mx-auto max-w-[90rem]">
+        <CobrosClient
+          // Con otra orden, financiamiento o paciente en la dirección, la pantalla empieza de cero.
+          key={[texto("orden"), texto("financiamiento"), paciente?.id].join("|")}
+          pestana={pestana}
+          hoy={hoy}
+          buscar={buscar}
+          porCobrar={porCobrar}
+          cobradoHoy={cobradoHoy}
+          financiamientos={financiamientos}
+          anuladas={anuladas}
+          pagos={pagos}
+          paciente={paciente ? { id: paciente.id, nombre: `${paciente.nombre} ${paciente.apellido}` } : null}
+          cobrarAlEntrar={cobrarAlEntrar}
+          permisos={{
+            cobrar: permisos.includes("crear_pagos"),
+            editar: permisos.includes("editar_pago"),
+            financiar: permisos.includes("crear_financiamiento"),
+          }}
+          clinica={{ nombre: session.TenantNombre ?? "Clínica", correo: clinica?.contactoCorreo ?? null, telefono: clinica?.telefono ?? null }}
+        />
+      </div>
     </div>
   );
 }

@@ -1,81 +1,148 @@
-"use client"
+"use client";
 
-import {
-    ChevronsUpDown,
-    User,
-} from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useTheme } from "next-themes";
+import { BadgeCheck, BookOpen, ChevronsUpDown, Globe, SunMoon, User } from "lucide-react";
 
+import { useI18n } from "@/components/i18n/i18n-provider";
+import LogoutButton from "@/components/signOut";
+import { AppHelpGuide } from "@/components/tour/app-help-guide";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
-    Avatar,
-    AvatarFallback,
-    AvatarImage,
-} from "@/components/ui/avatar";
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
-import Link from "next/link";
-import LogoutButton from "./signOut";
-import { useI18n } from "./i18n/i18n-provider";
+import { SUPPORTED_LOCALES, type Locale } from "@/lib/i18n/translations";
+
+const TEMAS = ["light", "dark", "system"] as const;
 
 export function NavUser({
-    usuario,
+  usuario,
+  packageName,
+  canSeeBilling,
 }: {
-    usuario: {
-
-        IdUser: string;
-        User: string;
-        Rol: string;
-        IdRol: string;
-        IdEmpleado: string | null;
-
-        Permiso: string[];
-
-    }
+  usuario: { User: string; Rol: string };
+  packageName: string;
+  canSeeBilling: boolean;
 }) {
-    const { t } = useI18n();
+  const { t, locale, setLocale } = useI18n();
+  const { theme, setTheme } = useTheme();
+  const [guideOpen, setGuideOpen] = useState(false);
+  // El tema solo se conoce en el navegador.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
-    return (<SidebarMenu>
-        <SidebarMenuItem>
-            <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                    <SidebarMenuButton
-                        size="lg"
-                        className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
-                    >
-                        <Avatar className="h-8 w-8 rounded-lg">
-                            <AvatarImage alt={usuario?.User} />
-                            <AvatarFallback className="rounded-lg">{usuario.User.toUpperCase()[0]}</AvatarFallback>
-                        </Avatar>
-                        <div className="grid flex-1 text-left text-sm leading-tight">
-                            <span className="truncate font-semibold">{usuario?.User}</span>
-                            <span className="truncate text-xs">{usuario?.Rol}</span>
-                        </div>
-                        <ChevronsUpDown className="ml-auto size-4" />
-                    </SidebarMenuButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                    className="w-[--radix-dropdown-menu-trigger-width] min-w-56 rounded-lg"
-                    align="end"
-                    sideOffset={4}
-                >
-                    <DropdownMenuItem asChild></DropdownMenuItem>
-                    <DropdownMenuItem asChild>
-                        <Link href="/profile" className="flex justify-between">
-                            <span>{t("nav.profile")}</span>
-                            <User className="ml-2 h-4 w-40 text-muted-foreground" />
-                        </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem>
-                        <LogoutButton />
-                    </DropdownMenuItem>
-                </DropdownMenuContent>
-            </DropdownMenu>
-        </SidebarMenuItem>
+  const paquete = (
+    <>
+      <BadgeCheck aria-hidden />
+      <span className="min-w-0">
+        <span className="block text-xs text-muted-foreground">{t("nav.package")}</span>
+        <span className="block truncate">{packageName}</span>
+      </span>
+    </>
+  );
+
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton
+              size="lg"
+              aria-label={t("nav.account", { name: usuario.User })}
+              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+            >
+              <Avatar className="h-8 w-8 rounded-lg">
+                <AvatarFallback className="rounded-lg bg-sidebar-accent font-semibold text-white">
+                  {usuario.User.charAt(0).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+              <div className="grid flex-1 text-left text-sm leading-tight" data-no-auto-translate="true">
+                <span className="truncate font-semibold text-white">{usuario.User}</span>
+                <span className="truncate text-xs">{usuario.Rol}</span>
+              </div>
+              <ChevronsUpDown className="ml-auto size-4" aria-hidden />
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-[--radix-dropdown-menu-trigger-width] min-w-60 rounded-lg" align="start" side="top" sideOffset={6}>
+            <DropdownMenuItem asChild>
+              <Link href="/profile">
+                <User aria-hidden />
+                {t("nav.profile")}
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setGuideOpen(true)}>
+              <BookOpen aria-hidden />
+              {t("nav.guide")}
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator />
+
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <SunMoon aria-hidden />
+                {t("nav.theme")}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuPortal>
+                <DropdownMenuSubContent>
+                  <DropdownMenuRadioGroup value={mounted ? theme : undefined} onValueChange={setTheme}>
+                    {TEMAS.map((tema) => (
+                      <DropdownMenuRadioItem key={tema} value={tema}>
+                        {t(`nav.theme.${tema}`)}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuPortal>
+            </DropdownMenuSub>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Globe aria-hidden />
+                {t("language.label")}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuPortal>
+                <DropdownMenuSubContent>
+                  <DropdownMenuRadioGroup value={locale} onValueChange={(value) => setLocale(value as Locale)}>
+                    {SUPPORTED_LOCALES.map((item) => (
+                      <DropdownMenuRadioItem key={item} value={item}>
+                        {t(`language.${item}`)}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuPortal>
+            </DropdownMenuSub>
+
+            <DropdownMenuSeparator />
+
+            {canSeeBilling ? (
+              <DropdownMenuItem asChild>
+                <Link href="/billing">{paquete}</Link>
+              </DropdownMenuItem>
+            ) : (
+              <div className="flex items-center gap-2 px-2 py-1.5 text-sm [&>svg]:size-4 [&>svg]:shrink-0">{paquete}</div>
+            )}
+
+            <DropdownMenuSeparator />
+
+            <DropdownMenuItem>
+              <LogoutButton />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <AppHelpGuide open={guideOpen} onOpenChange={setGuideOpen} />
+      </SidebarMenuItem>
     </SidebarMenu>
-
-    )
+  );
 }

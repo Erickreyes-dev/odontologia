@@ -9,8 +9,10 @@ import { tenantWhere, withTenantData } from "@/lib/tenant-query";
 import { getTenantContext } from "@/lib/tenant";
 import { ensureAccountingCatalogs } from "@/lib/accounting/catalogs";
 import { calcularEstadoResultados } from "@/lib/accounting/estado-resultados";
-import { regenerateHonorariosForConsulta, regenerateHonorariosForIngreso, syncIngresoFromPago } from "@/lib/accounting/sync";
-import { DescripcionEgresoSchema, EgresoSchema, EquipoInstrumentoSchema, EstadoResultadosImpuestoSchema, HonorarioEstadoSchema, HonorarioUpdateSchema, IngresoSchema, TipoEgresoSchema, TipoIngresoSchema } from "./schema";
+import { calcularComision, getPagosPorSincronizar, quitarIngresos, regenerateHonorariosForConsulta, regenerateHonorariosForIngreso, syncIngresoFromPago, totalParaHonorario } from "@/lib/accounting/sync";
+import { bloquearOrden } from "@/lib/cobros";
+import { mensajeDeError } from "@/lib/mensaje-error";
+import { DescripcionEgresoSchema, type EgresoInput, EgresoSchema, EquipoInstrumentoSchema, EstadoResultadosImpuestoSchema, HonorarioEstadoSchema, HonorarioUpdateSchema, IngresoSchema, TipoEgresoSchema, TipoIngresoSchema } from "./schema";
 
 const startOfMonth = (year: number, month: number) => new Date(year, month - 1, 1);
 const endOfMonth = (year: number, month: number) => new Date(year, month, 0, 23, 59, 59, 999);
@@ -79,38 +81,50 @@ export async function getIngresos() {
   });
 }
 
-export async function syncIngresosFromPagos() {
-  await requirePermission("ver_ingresos", "crear_ingresos");
-  await prisma.$transaction(async (tx) => {
-    const ingresosRevertidos = await tx.ingreso.findMany({
-      where: await tenantWhere<Prisma.IngresoWhereInput>({ pago: { estado: "REVERTIDO" } }),
-      select: { id: true },
-    });
-    const ingresoIds = ingresosRevertidos.map((ingreso) => ingreso.id);
+const PAGOS_POR_LOTE = 100;
 
-    if (ingresoIds.length > 0) {
-      const honorarios = await tx.honorarioMedico.findMany({
-        where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ ingresoId: { in: ingresoIds } }),
-        select: { id: true },
-      });
-      const honorarioIds = honorarios.map((honorario) => honorario.id);
+/**
+ * Pone al día los ingresos con los pagos. Solo escribe los que faltan o cambiaron, cada uno por separado, para que muchos
+ * pagos no agoten el tiempo y uno con problemas no detenga a los demás. Atiende un lote; la pantalla la repite si faltan.
+ */
+export async function syncIngresosFromPagos(): Promise<{ ok: true; hechos: number; fallidos: number; faltan: number } | { ok: false; message: string }> {
+  try {
+    await requirePermission("ver_ingresos", "crear_ingresos");
+    const { tenantId } = await getTenantContext();
+    const { tiposIngreso } = await ensureAccountingCatalogs(tenantId);
 
-      if (honorarioIds.length > 0) {
-        await tx.egreso.deleteMany({
-          where: await tenantWhere<Prisma.EgresoWhereInput>({ referenciaTipo: "HONORARIO", referenciaId: { in: honorarioIds } }),
-        });
-        await tx.honorarioMedico.deleteMany({
-          where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ id: { in: honorarioIds } }),
-        });
+    const revertidos = await prisma.ingreso.findMany({ where: { tenantId, pago: { estado: "REVERTIDO" } }, select: { id: true }, take: PAGOS_POR_LOTE });
+    let hechos = 0;
+    let fallidos = 0;
+    const intentar = async (tarea: () => Promise<unknown>) => {
+      try {
+        await tarea();
+        hechos++;
+      } catch (error) {
+        console.error("Error al sincronizar un pago:", error);
+        fallidos++;
       }
-      await tx.ingreso.deleteMany({ where: await tenantWhere<Prisma.IngresoWhereInput>({ id: { in: ingresoIds } }) });
+    };
+    for (const { id } of revertidos) await intentar(() => prisma.$transaction((tx) => quitarIngresos(tx, tenantId, [id])));
+
+    const pagos = await getPagosPorSincronizar(tenantId, tiposIngreso);
+    const lote = pagos.slice(0, PAGOS_POR_LOTE);
+    for (const pago of lote) {
+      await intentar(() =>
+        prisma.$transaction(async (tx) => {
+          await bloquearOrden(tx, pago.ordenCobroId);
+          await syncIngresoFromPago(pago.id, tx, tiposIngreso);
+        })
+      );
     }
 
-    const pagos = await tx.pago.findMany({ where: await tenantWhere<Prisma.PagoWhereInput>({ estado: { not: "REVERTIDO" } }), select: { id: true } });
-    for (const pago of pagos) await syncIngresoFromPago(pago.id, tx);
-  });
-  revalidatePath("/contabilidad/ingresos");
-  revalidatePath("/contabilidad/honorarios");
+    if (hechos) for (const ruta of ["ingresos", "honorarios", "egresos", "estado-resultados"]) revalidatePath(`/contabilidad/${ruta}`);
+    const revertidosQueFaltan = await prisma.ingreso.count({ where: { tenantId, pago: { estado: "REVERTIDO" } } });
+    return { ok: true, hechos, fallidos, faltan: pagos.length - lote.length + revertidosQueFaltan };
+  } catch (error) {
+    console.error("Error al sincronizar pagos:", error);
+    return { ok: false, message: mensajeDeError(error, "No se pudieron sincronizar los pagos. Intenta de nuevo.") };
+  }
 }
 
 export async function createIngresoManual(input: unknown) {
@@ -144,15 +158,10 @@ export async function deleteIngreso(id: string) {
     ? await prisma.pago.findFirst({ where: await tenantWhere<Prisma.PagoWhereInput>({ id: existing.pagoId, estado: "REVERTIDO" }), select: { id: true } })
     : null;
   if ((!existing.editable || existing.origen !== "MANUAL") && !canDeleteRevertedPayment) return { ok: false, message: "Solo se pueden eliminar ingresos manuales o pagos anulados." };
-  await prisma.$transaction(async (tx) => {
-    const honorarios = await tx.honorarioMedico.findMany({ where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ ingresoId: id }), select: { id: true } });
-    const honorarioIds = honorarios.map((honorario) => honorario.id);
-    if (honorarioIds.length > 0) {
-      await tx.egreso.deleteMany({ where: await tenantWhere<Prisma.EgresoWhereInput>({ referenciaTipo: "HONORARIO", referenciaId: { in: honorarioIds } }) });
-      await tx.honorarioMedico.deleteMany({ where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ id: { in: honorarioIds } }) });
-    }
-    await tx.ingreso.delete({ where: { id } });
-  });
+  const { tenantId } = await getTenantContext();
+  await prisma.$transaction((tx) => quitarIngresos(tx, tenantId, [id]));
+  revalidatePath("/contabilidad/egresos");
+  revalidatePath("/contabilidad/estado-resultados");
   revalidatePath("/contabilidad/ingresos");
   revalidatePath("/contabilidad/honorarios");
   return { ok: true };
@@ -172,9 +181,9 @@ export async function createTipoIngreso(input: unknown) {
 export async function getHonorarios() {
   // Actualiza registros creados antes de que el total se obtuviera desde los
   // detalles de la consulta, sin reemplazar el porcentaje que el usuario haya
-  // ajustado manualmente para un honorario.
+  // ajustado manualmente para un honorario. Los liquidados no se recalculan: ya se pagaron.
   const honorarios = await prisma.honorarioMedico.findMany({
-    where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>(),
+    where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ estado: { not: "LIQUIDADO" } }),
     select: {
       id: true,
       servicioId: true,
@@ -191,14 +200,8 @@ export async function getHonorarios() {
   });
   const actualizaciones = honorarios.flatMap((honorario) => {
     if (!honorario.servicioId || !honorario.consulta) return [];
-    const totalBruto = honorario.consulta.detalles
-      .filter((detalle) => detalle.servicioId === honorario.servicioId)
-      .reduce((total, detalle) => total + n(detalle.precioAplicado) * detalle.cantidad, 0);
-    const costoLaboratorio = honorario.consulta.egresos
-      .filter((egreso) => egreso.servicioId === honorario.servicioId)
-      .reduce((total, egreso) => total + n(egreso.monto), 0);
-    const totalServicio = Math.max(totalBruto - costoLaboratorio, 0);
-    const comision = totalServicio * (n(honorario.porcentaje) / 100);
+    const totalServicio = totalParaHonorario(honorario.consulta, honorario.servicioId);
+    const comision = calcularComision(totalServicio, honorario.porcentaje);
 
     return n(honorario.totalServicio) === totalServicio && n(honorario.comision) === comision
       ? []
@@ -213,43 +216,72 @@ export async function getHonorarios() {
   });
 }
 
-export async function updateHonorario(id: string, input: unknown) {
-  await requirePermission("editar_honorarios");
-  const data = HonorarioUpdateSchema.parse(input);
-  const h = await prisma.honorarioMedico.findFirst({ where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ id }) });
-  if (!h) throw new Error("Honorario no encontrado");
-  const comision = n(h.totalServicio) * (data.porcentaje / 100);
-  await prisma.honorarioMedico.update({ where: { id }, data: { porcentaje: data.porcentaje, comision, comentario: data.comentario } });
-  revalidatePath("/contabilidad/honorarios");
-  revalidatePath("/contabilidad/estado-resultados");
+/** Bloquea el honorario antes de leerlo, para que dos cambios a la vez no registren dos veces el mismo gasto. */
+async function bloquearHonorario(tx: Prisma.TransactionClient, tenantId: string, id: string) {
+  await tx.$queryRaw`SELECT id FROM HonorarioMedico WHERE id = ${id} AND tenantId = ${tenantId} FOR UPDATE`;
+  const honorario = await tx.honorarioMedico.findFirst({ where: { id, tenantId } });
+  if (!honorario) throw new Error("Este honorario ya no existe.");
+  return honorario;
 }
 
-export async function updateHonorarioEstado(input: unknown) {
+function actualizarPantallasHonorario() {
+  for (const ruta of ["honorarios", "egresos", "ingresos", "estado-resultados"]) revalidatePath(`/contabilidad/${ruta}`);
+}
+
+/** Cambia el porcentaje de un honorario. Si ya estaba liquidado, su gasto cambia con él. */
+export async function updateHonorario(id: string, input: unknown): Promise<{ ok: boolean; message?: string }> {
+  await requirePermission("editar_honorarios");
+  const parsed = HonorarioUpdateSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "El porcentaje debe estar entre 0 y 100, y el comentario no puede pasar de 255 letras." };
+  const { porcentaje, comentario } = parsed.data;
+  const { tenantId } = await getTenantContext();
+  try {
+    await prisma.$transaction(async (tx) => {
+      const honorario = await bloquearHonorario(tx, tenantId, id);
+      // Si solo cambió el comentario, la comisión queda igual: la de un honorario ya pagado puede diferir en centavos de su porcentaje.
+      const comision = n(honorario.porcentaje) === porcentaje ? honorario.comision : calcularComision(honorario.totalServicio, porcentaje);
+      await tx.honorarioMedico.update({ where: { id }, data: { porcentaje, comision, comentario } });
+      if (honorario.estado === "LIQUIDADO") {
+        await tx.egreso.updateMany({ where: { tenantId, referenciaTipo: "HONORARIO", referenciaId: id }, data: { monto: comision } });
+      }
+    });
+  } catch (error) {
+    console.error(`Error al actualizar honorario ${id}:`, error);
+    return { ok: false, message: mensajeDeError(error, "No se pudo guardar el honorario. Intenta de nuevo.") };
+  }
+  actualizarPantallasHonorario();
+  return { ok: true };
+}
+
+export async function updateHonorarioEstado(input: unknown): Promise<{ ok: boolean; message?: string }> {
   await requirePermission("liquidar_honorarios");
   const parsed = HonorarioEstadoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
-  const data = parsed.data;
-  const h = await prisma.honorarioMedico.findFirst({ where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ id: data.id }) });
-  if (!h) return { ok: false, message: "Honorario no encontrado" };
-  await prisma.honorarioMedico.update({ where: { id: data.id }, data: { estado: data.estado, comentario: data.comentario, fechaLiquidado: data.estado === "LIQUIDADO" ? new Date() : null } });
-  if (data.estado === "LIQUIDADO") {
-    const { tenantId } = await getTenantContext();
+  const { id, estado, comentario } = parsed.data;
+  const { tenantId } = await getTenantContext();
+  try {
     const { tiposEgreso } = await ensureAccountingCatalogs(tenantId);
     const tipo = tiposEgreso.find((t) => t.nombre === "Nómina") ?? tiposEgreso[0];
-    if (tipo) {
-      const egresoExistente = await prisma.egreso.findFirst({ where: await tenantWhere<Prisma.EgresoWhereInput>({ referenciaTipo: "HONORARIO", referenciaId: data.id }) });
-      if (egresoExistente) {
-        await prisma.egreso.update({ where: { id: egresoExistente.id }, data: { monto: h.comision, comentario: data.comentario, fecha: new Date() } });
-      } else {
-        await prisma.egreso.create({ data: await withTenantData({ id: randomUUID(), tipoEgresoId: tipo.id, cantidad: 1, metodoPago: "TRANSFERENCIA" as MetodoPago, monto: h.comision, comentario: data.comentario ?? "Liquidación automática de honorario médico", fecha: new Date(), esAutomatico: true, referenciaTipo: "HONORARIO", referenciaId: data.id }) });
+    await prisma.$transaction(async (tx) => {
+      const honorario = await bloquearHonorario(tx, tenantId, id);
+      if (honorario.estado === estado) return;
+      const fecha = new Date();
+      await tx.honorarioMedico.update({ where: { id }, data: { estado, comentario, fechaLiquidado: estado === "LIQUIDADO" ? fecha : null } });
+      await tx.egreso.deleteMany({ where: { tenantId, referenciaTipo: "HONORARIO", referenciaId: id } });
+      if (estado === "LIQUIDADO") {
+        await tx.egreso.create({
+          data: {
+            id: randomUUID(), tenantId, tipoEgresoId: tipo.id, cantidad: 1, metodoPago: "TRANSFERENCIA", monto: honorario.comision, fecha,
+            comentario: comentario ?? "Liquidación automática de honorario médico", esAutomatico: true, referenciaTipo: "HONORARIO", referenciaId: id,
+          },
+        });
       }
-    }
-  } else {
-    await prisma.egreso.deleteMany({ where: await tenantWhere<Prisma.EgresoWhereInput>({ referenciaTipo: "HONORARIO", referenciaId: data.id }) });
+    });
+  } catch (error) {
+    console.error(`Error al cambiar el estado del honorario ${id}:`, error);
+    return { ok: false, message: mensajeDeError(error, "No se pudo cambiar el honorario. Intenta de nuevo.") };
   }
-  revalidatePath("/contabilidad/honorarios");
-  revalidatePath("/contabilidad/egresos");
-  revalidatePath("/contabilidad/estado-resultados");
+  actualizarPantallasHonorario();
   return { ok: true };
 }
 
@@ -277,83 +309,210 @@ async function validateLaboratorioConsulta(tx: Prisma.TransactionClient, data: {
   return tipo;
 }
 
-export async function createEgreso(input: unknown) {
+type Movimiento = { productoId: string | null; equipoId: string | null; cantidad: unknown };
+
+/**
+ * Lleva al inventario la diferencia entre lo que el gasto sumaba antes y lo que suma ahora (null: no sumaba o deja de sumar).
+ * Si ya se usó lo que habría que quitar, no se guarda nada y se explica por qué.
+ */
+async function moverInventario(tx: Prisma.TransactionClient, antes: Movimiento | null, ahora: Movimiento | null) {
+  const productos = new Map<string, number>();
+  const equipos = new Map<string, number>();
+  for (const [movimiento, signo] of [[antes, -1], [ahora, 1]] as const) {
+    if (!movimiento) continue;
+    const { productoId, equipoId } = movimiento;
+    if (productoId) productos.set(productoId, (productos.get(productoId) ?? 0) + signo * Math.trunc(n(movimiento.cantidad)));
+    if (equipoId) equipos.set(equipoId, (equipos.get(equipoId) ?? 0) + signo * n(movimiento.cantidad));
+  }
+
+  const noAlcanza = (quitar: number, nombre: string, quedan: unknown, pantalla: string) =>
+    new Error(`Habría que quitar ${quitar} de "${nombre}" y solo quedan ${n(quedan)}. Corrige primero la existencia en ${pantalla}.`);
+
+  for (const [id, delta] of [...productos].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!delta) continue;
+    const { count } = await tx.producto.updateMany({
+      where: await tenantWhere<Prisma.ProductoWhereInput>({ id, ...(delta < 0 ? { stock: { gte: -delta } } : {}) }),
+      data: { stock: { increment: delta } },
+    });
+    if (count) continue;
+    const producto = await tx.producto.findFirst({ where: await tenantWhere<Prisma.ProductoWhereInput>({ id }) });
+    throw producto ? noAlcanza(-delta, producto.nombre, producto.stock, "Inventario") : new Error("El producto no existe en esta clínica.");
+  }
+  for (const [id, diferencia] of [...equipos].sort(([a], [b]) => a.localeCompare(b))) {
+    const delta = Math.round(diferencia * 100) / 100;
+    if (!delta) continue;
+    const { count } = await tx.equipoInstrumento.updateMany({
+      where: await tenantWhere<Prisma.EquipoInstrumentoWhereInput>({ id, ...(delta < 0 ? { cantidad: { gte: -delta } } : {}) }),
+      data: { cantidad: { increment: delta } },
+    });
+    if (count) continue;
+    const equipo = await tx.equipoInstrumento.findFirst({ where: await tenantWhere<Prisma.EquipoInstrumentoWhereInput>({ id }) });
+    throw equipo ? noAlcanza(-delta, equipo.nombre, equipo.cantidad, "Equipos e instrumentos") : new Error("El equipo no existe en esta clínica.");
+  }
+}
+
+/** El costo de un equipo es el de su última compra. Si ese costo venía del gasto que cambió, se toma el de la compra más reciente que quede. */
+async function corregirCostoEquipo(tx: Prisma.TransactionClient, equipoId: string, montoAnterior: unknown) {
+  const equipo = await tx.equipoInstrumento.findFirst({ where: await tenantWhere<Prisma.EquipoInstrumentoWhereInput>({ id: equipoId }) });
+  if (!equipo?.costoTotal || n(equipo.costoTotal) !== n(montoAnterior)) return;
+  const ultima = await tx.egreso.findFirst({
+    where: await tenantWhere<Prisma.EgresoWhereInput>({ equipoId }),
+    orderBy: [{ fecha: "desc" }, { createAt: "desc" }],
+    select: { monto: true },
+  });
+  await tx.equipoInstrumento.update({ where: { id: equipoId }, data: { costoTotal: ultima?.monto ?? null } });
+}
+
+/** Datos listos para guardar. Si se escribió una descripción nueva, la crea, con su producto o equipo cuando corresponde. */
+async function prepararEgreso(tx: Prisma.TransactionClient, data: EgresoInput, anterior?: { tipoEgresoId: string; descripcionManual: string | null; productoId: string | null; equipoId: string | null }) {
+  const tipo = await validateLaboratorioConsulta(tx, data);
+  const tenantId = tipo.tenantId!;
+  const esMaterial = tipo.nombre === "Materiales Odontológicos";
+  const esEquipo = tipo.nombre === "Equipos e Instrumentos";
+  const servicioId = data.servicioId ?? null;
+  let descripcionManual = data.descripcionManual?.trim() || null;
+  let descripcionEgresoId = data.descripcionEgresoId ?? null;
+  let productoId = esMaterial ? data.productoId ?? null : null;
+  let equipoId = esEquipo ? data.equipoId ?? null : null;
+
+  // Al editar, el formulario devuelve el texto anterior: solo cuenta como descripción nueva si cambió.
+  const escribioNueva = anterior
+    ? descripcionManual !== anterior.descripcionManual || data.tipoEgresoId !== anterior.tipoEgresoId
+    : !descripcionEgresoId;
+
+  if (descripcionManual && escribioNueva) {
+    const nombre = descripcionManual;
+    if (esMaterial) {
+      const producto = await tx.producto.upsert({
+        where: { tenantId_nombre: { tenantId, nombre } },
+        update: { activo: true },
+        create: { id: randomUUID(), tenantId, nombre, descripcion: data.comentario, tipo: "CONSUMIBLE", unidad: "unidad", stock: 0, stockMinimo: 0, activo: true },
+      });
+      productoId = producto.id;
+    }
+    if (esEquipo) {
+      const equipo = await tx.equipoInstrumento.upsert({
+        where: { tenantId_nombre: { tenantId, nombre } },
+        update: { activo: true },
+        create: { id: randomUUID(), tenantId, nombre, descripcion: data.comentario, cantidad: 0, activo: true },
+      });
+      equipoId = equipo.id;
+    }
+    const descripcion = await tx.descripcionEgreso.upsert({
+      where: { tenantId_tipoEgresoId_nombre: { tenantId, tipoEgresoId: tipo.id, nombre } },
+      update: { productoId, servicioId, equipoId, activo: true },
+      create: { id: randomUUID(), tenantId, tipoEgresoId: tipo.id, nombre, productoId, servicioId, equipoId, activo: true },
+    });
+    descripcionEgresoId = descripcion.id;
+  } else {
+    if (descripcionEgresoId && !(await tx.descripcionEgreso.count({ where: await tenantWhere<Prisma.DescripcionEgresoWhereInput>({ id: descripcionEgresoId }) }))) {
+      throw new Error("La descripción elegida no existe en esta clínica.");
+    }
+    if (productoId && !(await tx.producto.count({ where: await tenantWhere<Prisma.ProductoWhereInput>({ id: productoId }) }))) {
+      throw new Error("El producto no existe en esta clínica.");
+    }
+    if (equipoId && !(await tx.equipoInstrumento.count({ where: await tenantWhere<Prisma.EquipoInstrumentoWhereInput>({ id: equipoId }) }))) {
+      throw new Error("El equipo no existe en esta clínica.");
+    }
+    // Se eligió otro producto o equipo: el texto anterior ya no lo describe.
+    if (anterior && (productoId !== anterior.productoId || equipoId !== anterior.equipoId)) descripcionManual = null;
+  }
+
+  return {
+    tipoEgresoId: tipo.id,
+    descripcionEgresoId,
+    descripcionManual,
+    cantidad: data.cantidad,
+    metodoPago: data.metodoPago as MetodoPago,
+    monto: data.monto,
+    comentario: data.comentario ?? null,
+    fecha: data.fecha,
+    productoId,
+    servicioId,
+    equipoId,
+    consultaId: data.consultaId ?? null,
+  };
+}
+
+/** Bloquea el gasto y lo devuelve con lo que sumó al inventario, para que dos cambios a la vez no lo descuenten dos veces. */
+async function bloquearEgreso(tx: Prisma.TransactionClient, id: string) {
+  const { tenantId } = await getTenantContext();
+  await tx.$queryRaw`SELECT id FROM Egreso WHERE id = ${id} AND tenantId = ${tenantId} FOR UPDATE`;
+  const egreso = await tx.egreso.findFirst({ where: { id, tenantId }, include: { tipoEgreso: { select: { nombre: true } } } });
+  if (!egreso) throw new Error("Este egreso ya no existe.");
+  const tipo = egreso.tipoEgreso.nombre;
+  const movimiento: Movimiento = {
+    productoId: tipo === "Materiales Odontológicos" ? egreso.productoId : null,
+    equipoId: tipo === "Equipos e Instrumentos" ? egreso.equipoId : null,
+    cantidad: egreso.cantidad,
+  };
+  return { egreso, movimiento };
+}
+
+function actualizarPantallasEgreso() {
+  for (const ruta of ["egresos", "estado-resultados", "honorarios", "equipos-instrumentos"]) revalidatePath(`/contabilidad/${ruta}`);
+  revalidatePath("/inventario");
+}
+
+export async function createEgreso(input: unknown): Promise<{ ok: boolean; message?: string }> {
   await requirePermission("crear_egresos");
   const parsed = EgresoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
-  const data = parsed.data;
-  const egreso = await prisma.$transaction(async (tx) => {
-    let descripcionEgresoId = data.descripcionEgresoId ?? null;
-    const productoId = data.productoId ?? null;
-    const servicioId = data.servicioId ?? null;
-    const equipoId = data.equipoId ?? null;
-    const tipo = await validateLaboratorioConsulta(tx, data);
-    let productoInventarioId = productoId;
-    let equipoInstrumentoId = equipoId;
-    if (!descripcionEgresoId && data.descripcionManual) {
-      if (tipo.nombre === "Materiales Odontológicos") {
-        const producto = await tx.producto.upsert({
-          where: { tenantId_nombre: { tenantId: tipo.tenantId!, nombre: data.descripcionManual } },
-          update: { stock: { increment: Math.trunc(data.cantidad) }, activo: true },
-          create: { id: randomUUID(), tenantId: tipo.tenantId, nombre: data.descripcionManual, descripcion: data.comentario, tipo: "CONSUMIBLE", unidad: "unidad", stock: Math.trunc(data.cantidad), stockMinimo: 0, activo: true },
-        });
-        productoInventarioId = producto.id;
-      }
-      if (tipo.nombre === "Equipos e Instrumentos") {
-        const equipo = await tx.equipoInstrumento.upsert({
-          where: { tenantId_nombre: { tenantId: tipo.tenantId!, nombre: data.descripcionManual } },
-          update: { cantidad: { increment: data.cantidad }, costoTotal: data.monto, activo: true },
-          create: { id: randomUUID(), tenantId: tipo.tenantId, nombre: data.descripcionManual, descripcion: data.comentario, cantidad: data.cantidad, costoTotal: data.monto, activo: true },
-        });
-        equipoInstrumentoId = equipo.id;
-      }
-      const desc = await tx.descripcionEgreso.upsert({ where: { tenantId_tipoEgresoId_nombre: { tenantId: tipo.tenantId!, tipoEgresoId: tipo.id, nombre: data.descripcionManual } }, update: { productoId: productoInventarioId, servicioId, equipoId: equipoInstrumentoId, activo: true }, create: { id: randomUUID(), tenantId: tipo.tenantId, tipoEgresoId: tipo.id, nombre: data.descripcionManual, productoId: productoInventarioId, servicioId, equipoId: equipoInstrumentoId, activo: true } });
-      descripcionEgresoId = desc.id;
-    }
-    if (tipo.nombre === "Materiales Odontológicos" && productoInventarioId && !data.descripcionManual) await tx.producto.update({ where: { id: productoInventarioId }, data: { stock: { increment: Math.trunc(data.cantidad) } } });
-    if (tipo.nombre === "Equipos e Instrumentos" && equipoInstrumentoId && !data.descripcionManual) await tx.equipoInstrumento.update({ where: { id: equipoInstrumentoId }, data: { cantidad: { increment: data.cantidad }, costoTotal: data.monto } });
-    const egreso = await tx.egreso.create({ data: await withTenantData({ id: randomUUID(), ...data, metodoPago: data.metodoPago as MetodoPago, descripcionEgresoId, productoId: productoInventarioId, servicioId, equipoId: equipoInstrumentoId, consultaId: data.consultaId ?? null }) });
-    if (egreso.consultaId) await regenerateHonorariosForConsulta(egreso.consultaId, tx);
-    return egreso;
-  });
-  revalidatePath("/contabilidad/egresos");
-  revalidatePath("/contabilidad/estado-resultados");
-  revalidatePath("/contabilidad/honorarios");
-  return { ok: true, egreso };
-}
-
-export async function updateEgreso(id: string, input: unknown) {
-  await requirePermission("editar_egresos");
-  const parsed = EgresoSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
-  const existing = await prisma.egreso.findFirst({ where: await tenantWhere<Prisma.EgresoWhereInput>({ id }) });
-  if (!existing) return { ok: false, message: "Egreso no encontrado" };
-  if (existing.esAutomatico) return { ok: false, message: "Los egresos automáticos se modifican desde su origen." };
-  const data = parsed.data;
-  await prisma.$transaction(async (tx) => {
-    await validateLaboratorioConsulta(tx, data);
-    await tx.egreso.update({ where: { id }, data: { ...data, metodoPago: data.metodoPago as MetodoPago, descripcionEgresoId: data.descripcionEgresoId ?? null, productoId: data.productoId ?? null, servicioId: data.servicioId ?? null, equipoId: data.equipoId ?? null, consultaId: data.consultaId ?? null } });
-    const consultaIds = [...new Set([existing.consultaId, data.consultaId].filter(Boolean) as string[])];
-    for (const consultaId of consultaIds) await regenerateHonorariosForConsulta(consultaId, tx);
-  });
-  revalidatePath("/contabilidad/egresos");
-  revalidatePath("/contabilidad/estado-resultados");
-  revalidatePath("/contabilidad/honorarios");
+  try {
+    await prisma.$transaction(async (tx) => {
+      const datos = await prepararEgreso(tx, parsed.data);
+      await moverInventario(tx, null, datos);
+      await tx.egreso.create({ data: await withTenantData({ id: randomUUID(), ...datos }) });
+      if (datos.equipoId) await tx.equipoInstrumento.update({ where: { id: datos.equipoId }, data: { costoTotal: datos.monto } });
+      if (datos.consultaId) await regenerateHonorariosForConsulta(datos.consultaId, tx);
+    });
+  } catch (error) {
+    console.error("Error al crear egreso:", error);
+    return { ok: false, message: mensajeDeError(error, "No se pudo guardar el egreso. Intenta de nuevo.") };
+  }
+  actualizarPantallasEgreso();
   return { ok: true };
 }
 
-export async function deleteEgreso(id: string) {
+export async function updateEgreso(id: string, input: unknown): Promise<{ ok: boolean; message?: string }> {
   await requirePermission("editar_egresos");
-  const existing = await prisma.egreso.findFirst({ where: await tenantWhere<Prisma.EgresoWhereInput>({ id }) });
-  if (!existing) return { ok: false, message: "Egreso no encontrado" };
-  if (existing.esAutomatico) return { ok: false, message: "Los egresos automáticos se quitan desde su origen." };
-  await prisma.$transaction(async (tx) => {
-    await tx.egreso.delete({ where: { id } });
-    if (existing.consultaId) await regenerateHonorariosForConsulta(existing.consultaId, tx);
-  });
-  revalidatePath("/contabilidad/egresos");
-  revalidatePath("/contabilidad/estado-resultados");
-  revalidatePath("/contabilidad/honorarios");
+  const parsed = EgresoSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
+  try {
+    await prisma.$transaction(async (tx) => {
+      const { egreso: anterior, movimiento } = await bloquearEgreso(tx, id);
+      if (anterior.esAutomatico) throw new Error("Los egresos automáticos se modifican desde su origen.");
+      const datos = await prepararEgreso(tx, parsed.data, anterior);
+      await moverInventario(tx, movimiento, datos);
+      await tx.egreso.update({ where: { id }, data: datos });
+      if (movimiento.equipoId) await corregirCostoEquipo(tx, movimiento.equipoId, anterior.monto);
+      if (datos.equipoId && datos.equipoId !== movimiento.equipoId) await tx.equipoInstrumento.update({ where: { id: datos.equipoId }, data: { costoTotal: datos.monto } });
+      for (const consultaId of new Set([anterior.consultaId, datos.consultaId])) if (consultaId) await regenerateHonorariosForConsulta(consultaId, tx);
+    });
+  } catch (error) {
+    console.error(`Error al actualizar egreso ${id}:`, error);
+    return { ok: false, message: mensajeDeError(error, "No se pudo guardar el egreso. Intenta de nuevo.") };
+  }
+  actualizarPantallasEgreso();
+  return { ok: true };
+}
+
+export async function deleteEgreso(id: string): Promise<{ ok: boolean; message?: string }> {
+  await requirePermission("editar_egresos");
+  try {
+    await prisma.$transaction(async (tx) => {
+      const { egreso, movimiento } = await bloquearEgreso(tx, id);
+      if (egreso.esAutomatico) throw new Error("Los egresos automáticos se quitan desde su origen.");
+      await moverInventario(tx, movimiento, null);
+      await tx.egreso.delete({ where: { id } });
+      if (movimiento.equipoId) await corregirCostoEquipo(tx, movimiento.equipoId, egreso.monto);
+      if (egreso.consultaId) await regenerateHonorariosForConsulta(egreso.consultaId, tx);
+    });
+  } catch (error) {
+    console.error(`Error al eliminar egreso ${id}:`, error);
+    return { ok: false, message: mensajeDeError(error, "No se pudo eliminar el egreso. Intenta de nuevo.") };
+  }
+  actualizarPantallasEgreso();
   return { ok: true };
 }
 

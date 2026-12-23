@@ -1,62 +1,7 @@
-import { getSessionPermisos } from "@/auth";
-import HeaderComponent from "@/components/HeaderComponent";
-import NoAcceso from "@/components/noAccess";
-import { Pencil } from "lucide-react";
 import { redirect } from "next/navigation";
-import { getCitaById } from "../../actions";
-import { CitaFormulario } from "../../components/Form";
-import { getPacientesActivos } from "@/app/(protected)/pacientes/actions";
-import { getMedicosActivos } from "@/app/(protected)/medicos/actions";
-import { getConsultoriosActios } from "@/app/(protected)/consultorios/actions";
 
-export default async function EditCitaPage(
-  props: {
-    params: Promise<{ id: string }>;
-  }
-) {
-  const params = await props.params;
-  const permisos = await getSessionPermisos();
-
-  if (!permisos?.includes("editar_citas")) {
-    return <NoAcceso />;
-  }
-
-  const [cita, pacientes, medicos, consultorios] = await Promise.all([
-    getCitaById(params.id),
-    getPacientesActivos(),
-    getMedicosActivos(),
-    getConsultoriosActios(),
-  ]);
-
-  if (!cita) {
-    redirect("/citas");
-  }
-
-  const citaEdit = {
-    id: cita.id,
-    pacienteId: cita.pacienteId,
-    medicoId: cita.medicoId,
-    consultorioId: cita.consultorioId,
-    fechaHora: cita.fechaHora,
-    estado: cita.estado,
-    motivo: cita.motivo,
-    observacion: cita.observacion,
-  };
-
-  return (
-    <div>
-      <HeaderComponent
-        Icon={Pencil}
-        description="En este apartado podra editar una cita existente."
-        screenName="Editar Cita"
-      />
-      <CitaFormulario
-        isUpdate={true}
-        initialData={citaEdit}
-        pacientes={pacientes}
-        medicos={medicos}
-        consultorios={consultorios}
-      />
-    </div>
-  );
+/** La cita se edita en un panel de la agenda. Esta dirección lo abre con esa cita. */
+export default async function EditCitaPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  redirect(`/citas?editar=${encodeURIComponent(id)}`);
 }

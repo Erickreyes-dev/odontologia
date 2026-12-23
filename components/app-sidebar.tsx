@@ -1,344 +1,83 @@
-import { getSession } from "@/auth";
+import Image from "next/image";
+import type { UsuarioSesion } from "@/lib/session";
+import { NavUser } from "@/components/nav-user";
+import { SidebarNav, type NavPendientes } from "@/components/sidebar-nav";
+import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarRail } from "@/components/ui/sidebar";
+import { contarPorCobrar } from "@/lib/cobros";
+import { solicitudSinResponder } from "@/lib/solicitudes";
+import { getServerTranslator } from "@/lib/i18n/settings";
+import type { NavSection } from "@/lib/navigation";
 import { prisma } from "@/lib/prisma";
 import { getTenantLogoBase64 } from "@/lib/tenant-branding";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSub,
-  SidebarMenuSubButton,
-  SidebarMenuSubItem,
-  SidebarRail,
-} from "@/components/ui/sidebar";
-import {  Boxes, Building2, Calendar, CalendarCheck, Calculator, ChevronDown, ChevronUp, CreditCard, DollarSign, File, FileSearch,  Hospital, IdCardIcon, LayersIcon, LayoutDashboard, Package, Receipt, Settings, ShieldPlus, MessageCircle, Stethoscope, Tags, UserIcon, UserRoundCheck, Users2, UsersIcon } from 'lucide-react';
-import Link from "next/link";
-import Image from "next/image";
-import { NavUser } from "./nav-user";
-import { ModeToggle } from "./buton-theme";
-import { getServerTranslator } from "@/lib/i18n/settings";
 
-// Menú de mantenimiento
-const mantenimientoItems = [
-  {
-    titleKey: "sidebar.roles",
-    url: "/roles",
-    icon: LayersIcon,
-    permiso: "ver_roles",
-  },
-  {
-    titleKey: "sidebar.permissions",
-    url: "/permisos",
-    icon: LayersIcon,
-    permiso: "ver_permisos",
-  },
-  {
-    titleKey: "sidebar.users",
-    url: "/usuarios",
-    icon: UserIcon,
-    permiso: "ver_usuarios",
-  },
-  {
-    titleKey: "sidebar.employees",
-    url: "/empleados",
-    icon: UsersIcon,
-    permiso: "ver_empleados",
-  },
-  {
-    titleKey: "sidebar.positions",
-    url: "/puestos",
-    icon: UserRoundCheck,
-    permiso: "ver_puestos",
-  },
-  {
-    titleKey: "sidebar.professions",
-    url: "/profesiones",
-    icon: IdCardIcon,
-    permiso: "ver_profesiones",
-  },
-  {
-    titleKey: "sidebar.billing",
-    url: "/billing",
-    icon: CreditCard,
-    permiso: "ver_pagos",
-  },
-  {
-    titleKey: "sidebar.catalogs",
-    url: "/mantenimiento/catalogos",
-    icon: LayersIcon,
-    permiso: "crear_pacientes",
-  },
+/** Lo que espera respuesta en cada módulo. Solo se consulta lo que esta persona puede abrir. */
+async function getPendientes(tenantId: string | null | undefined, sections: NavSection[]): Promise<NavPendientes> {
+  if (!tenantId) return {};
+  const puede = (key: NavSection["key"]) => sections.some((section) => section.key === key);
 
+  try {
+    const [solicitudes, ordenes] = await Promise.all([
+      puede("agenda") ? prisma.solicitudCitaPublica.count({ where: { tenantId, ...solicitudSinResponder() } }) : 0,
+      puede("cobros") ? contarPorCobrar(tenantId) : 0,
+    ]);
+    return {
+      agenda: { total: solicitudes, labelKey: "nav.pendingRequests" },
+      cobros: { total: ordenes, labelKey: "nav.pendingOrders" },
+    };
+  } catch (error) {
+    // Un contador que falla no debe dejar a nadie sin menú.
+    console.error("Error al contar pendientes del menú:", error);
+    return {};
+  }
+}
 
-];
-
-
-
-
-// Menu items con permisos necesarios (sin los items de mantenimiento)
-const items = [
-  {
-    titleKey: "sidebar.dashboard",
-    url: "/dashboard",
-    icon: LayoutDashboard,
-    permiso: "ver_pagos",
-  },
-  {
-    titleKey: "sidebar.dashboardAdmin",
-    url: "/dashboard-admin",
-    icon: ShieldPlus,
-    permiso: "ver_dashboard_admin",
-  },
-  {
-    titleKey: "sidebar.tenants",
-    url: "/tenants",
-    icon: ShieldPlus,
-    permiso: "ver_tenants",
-  },
-  {
-    titleKey: "sidebar.packages",
-    url: "/paquetes",
-    icon: Package,
-    permiso: "ver_paquetes",
-  },
-
-  {
-    titleKey: "sidebar.insurance",
-    url: "/seguros",
-    icon: ShieldPlus,
-    permiso: "ver_seguros",
-  },
-
-  {
-    titleKey: "sidebar.patients",
-    url: "/pacientes",
-    icon: Users2,
-    permiso: "ver_pacientes",
-  },
-  {
-    titleKey: "sidebar.doctors",
-    url: "/medicos",
-    icon: Stethoscope,
-    permiso: "ver_medicos",
-  },
-  {
-    titleKey: "sidebar.services",
-    url: "/servicios",
-    icon: Package,
-    permiso: "ver_servicios",
-  },
-  {
-    titleKey: "sidebar.promotions",
-    url: "/promociones",
-    icon: Tags,
-    permiso: "ver_promociones",
-  },
-  {
-    titleKey: "sidebar.inventory",
-    url: "/inventario",
-    icon: Boxes,
-    permiso: "ver_inventario",
-  },
-  {
-    titleKey: "sidebar.reporting",
-    url: "/reporteria",
-    icon: FileSearch,
-    permiso: "ver_reporteria",
-  },
-  {
-    titleKey: "sidebar.offices",
-    url: "/consultorios",
-    icon: Hospital,
-    permiso: "ver_consultorios",
-  },
-  {
-    titleKey: "sidebar.appointments",
-    url: "/citas",
-    icon: Calendar,
-    permiso: "ver_citas",
-  },
-  {
-    titleKey: "sidebar.appointmentReservations",
-    url: "/reservaciones-citas",
-    icon: CalendarCheck,
-    permiso: "ver_citas",
-  },
-  {
-    titleKey: "sidebar.quotes",
-    url: "/cotizaciones",
-    icon: File,
-    permiso: "ver_cotizaciones",
-  },
-  {
-    titleKey: "sidebar.treatmentPlans",
-    url: "/planes-tratamiento",
-    icon: LayersIcon,
-    permiso: "ver_planes_tratamiento",
-  },
-  {
-    titleKey: "sidebar.payments",
-    url: "/pagos",
-    icon: DollarSign,
-    permiso: "ver_pagos",
-  },
-  {
-    titleKey: "sidebar.paymentOrders",
-    url: "/ordenes-cobro",
-    icon: Receipt,
-    permiso: "ver_pagos",
-  },
-
-  {
-    titleKey: "sidebar.myClinic",
-    url: "/mi-clinica",
-    icon: Building2,
-    permiso: "editar_tenant",
-  },
-  {
-    titleKey: "WhatsApp",
-    url: "/whatsapp",
-    icon: MessageCircle,
-    permiso: "editar_tenant",
-  },
-];
-
-const contabilidadItems = [
-  { titleKey: "Dashboard financiero", url: "/contabilidad/dashboard-financiero" },
-  { titleKey: "Ingresos", url: "/contabilidad/ingresos" },
-  { titleKey: "Egresos", url: "/contabilidad/egresos" },
-  { titleKey: "Honorarios médicos", url: "/contabilidad/honorarios" },
-  { titleKey: "Estado de resultados", url: "/contabilidad/estado-resultados" },
-  { titleKey: "Equipos e instrumentos", url: "/contabilidad/equipos-instrumentos" },
-  { titleKey: "Catálogos", url: "/contabilidad/catalogos" },
-];
-
-export async function AppSidebar() {
-  const usuario = await getSession(); // Obtiene el nombre del usuario
-  const { t } = await getServerTranslator();
-  const tenantLogoBase64 = await getTenantLogoBase64();
-  const tenantDisplayName = usuario?.TenantNombre || usuario?.TenantSlug || "la clínica";
-  const permisosUsuario = usuario?.Permiso || [];
-  // Filtrar los ítems basados en los permisos del usuario
-  const filteredItems = items.filter(item =>
-    permisosUsuario.includes(item.permiso)
-  );
-
-  // Filtrar los ítems de mantenimiento basados en los permisos del usuario
-  const filteredMantenimientoItems = mantenimientoItems.filter(item =>
-    permisosUsuario.includes(item.permiso)
-  );
-
-  // Solo mostrar la sección de mantenimiento si hay al menos un ítem con permiso
-  const showMantenimiento = filteredMantenimientoItems.length > 0;
-  const showContabilidad = permisosUsuario.includes("ver_contabilidad");
+export async function AppSidebar({
+  usuario,
+  sections,
+  packageName,
+}: {
+  usuario: UsuarioSesion;
+  sections: NavSection[];
+  packageName: string;
+}) {
+  const [{ t }, logo, pendientes] = await Promise.all([
+    getServerTranslator(),
+    getTenantLogoBase64(),
+    getPendientes(usuario.TenantId, sections),
+  ]);
+  const nombre = usuario.TenantNombre || usuario.TenantSlug || t("sidebar.workspaceDefault");
 
   return (
-    <Sidebar collapsible="icon" variant="floating" data-tour="sidebar">
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel className="flex items-center justify-between gap-2" data-tour="workspace-label">
-            <div className="flex items-center gap-2 min-w-0">
-              {tenantLogoBase64 ? (
-                <Image
-                  src={tenantLogoBase64}
-                  alt={`Logo de ${tenantDisplayName}`}
-                  width={24}
-                  height={24}
-                  className="h-6 w-6 rounded object-cover border"
-                />
-              ) : null}
-              <div className="min-w-0">
-                <span className="truncate block">{usuario?.TenantSlug || t("sidebar.workspaceDefault")}</span>
-              </div>
-            </div>
-            <ModeToggle></ModeToggle>
-          </SidebarGroupLabel>
-
-          <SidebarGroupContent>
-            <SidebarMenu data-tour="main-menu">
-              {filteredItems.map((item) => (
-                <SidebarMenuItem key={item.titleKey}>
-                  <SidebarMenuButton asChild>
-                    <Link href={item.url} prefetch={false}>
-                      <item.icon size={16} className="p-0" />
-                      <span>{t(item.titleKey)}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-
-              {showContabilidad && (
-                <Collapsible className="group/contabilidad" data-tour="accounting-group">
-                  <SidebarMenuItem>
-                    <CollapsibleTrigger asChild>
-                      <SidebarMenuButton>
-                        <Calculator size={16} className="p-0" />
-                        <span>Contabilidad</span>
-                        <ChevronDown className="ml-auto group-data-[state=open]/contabilidad:hidden" />
-                        <ChevronUp className="ml-auto group-data-[state=closed]/contabilidad:hidden" />
-                      </SidebarMenuButton>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <SidebarMenuSub>
-                        <SidebarMenuSubItem>
-                          <SidebarMenuSubButton asChild>
-                            <Link href="/contabilidad" prefetch={false}>Resumen</Link>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                        {contabilidadItems.map((item) => (
-                          <SidebarMenuSubItem key={item.titleKey}>
-                            <SidebarMenuSubButton asChild>
-                              <Link href={item.url} prefetch={false}>{item.titleKey}</Link>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
-                        ))}
-                      </SidebarMenuSub>
-                    </CollapsibleContent>
-                  </SidebarMenuItem>
-                </Collapsible>
-              )}
-
-              {showMantenimiento && (
-                <Collapsible className="group/collapsible" data-tour="maintenance-group">
-                  <SidebarMenuItem>
-                    <CollapsibleTrigger asChild>
-                      <SidebarMenuButton>
-                        <Settings size={16} className="p-0" />
-                        <span>{t("sidebar.maintenance")}</span>
-                        <ChevronDown className="ml-auto group-data-[state=open]/collapsible:hidden" />
-                        <ChevronUp className="ml-auto group-data-[state=closed]/collapsible:hidden" />
-                      </SidebarMenuButton>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <SidebarMenuSub>
-                        {filteredMantenimientoItems.map((item) => (
-                          <SidebarMenuSubItem key={item.titleKey}>
-                            <SidebarMenuSubButton asChild>
-                              <Link href={item.url} prefetch={false}>
-                                {t(item.titleKey)}
-                              </Link>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
-                        ))}
-                      </SidebarMenuSub>
-                    </CollapsibleContent>
-                  </SidebarMenuItem>
-                </Collapsible>
-              )}
-
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+    <Sidebar collapsible="icon" data-tour="sidebar">
+      <SidebarHeader className="px-3 pb-2 pt-4 group-data-[collapsible=icon]:px-2" data-tour="workspace-label">
+        <div className="flex min-h-8 items-center gap-2.5 px-1.5 group-data-[collapsible=icon]:px-0">
+          {logo ? (
+            <Image src={logo} alt="" width={32} height={32} className="size-8 shrink-0 rounded-md bg-white object-cover" />
+          ) : (
+            <span
+              aria-hidden
+              className="hidden size-8 shrink-0 items-center justify-center rounded-md bg-cyan-300 text-sm font-semibold text-[#062a38] group-data-[collapsible=icon]:flex"
+            >
+              {nombre.charAt(0).toUpperCase()}
+            </span>
+          )}
+          <span
+            data-no-auto-translate="true"
+            className="line-clamp-2 font-[family-name:var(--font-landing,var(--font-geist-sans))] text-base font-semibold leading-tight text-white group-data-[collapsible=icon]:hidden"
+          >
+            {nombre}
+          </span>
+        </div>
+      </SidebarHeader>
+      <SidebarContent className="px-2 pt-2">
+        <SidebarNav sections={sections} pendientes={pendientes} />
       </SidebarContent>
       <SidebarFooter>
-        {usuario && <NavUser usuario={usuario} />}
+        <NavUser
+          usuario={{ User: usuario.User, Rol: usuario.Rol }}
+          packageName={packageName}
+          canSeeBilling={usuario.Permiso?.includes("ver_pagos") ?? false}
+        />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

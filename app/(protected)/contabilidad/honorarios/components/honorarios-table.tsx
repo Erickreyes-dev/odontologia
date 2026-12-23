@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { ColumnDef } from "@tanstack/react-table";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -19,7 +20,8 @@ function EstadoButton({ row }: { row: HonorarioRow }) {
 
   function updateEstado() {
     startTransition(async()=>{
-      await updateHonorarioEstado({id:row.id,estado:liquidado?"PENDIENTE":"LIQUIDADO"});
+      const resultado=await updateHonorarioEstado({id:row.id,estado:liquidado?"PENDIENTE":"LIQUIDADO"});
+      if(!resultado.ok){ toast.error(resultado.message); return; }
       setOpen(false);
     });
   }
@@ -57,7 +59,11 @@ function EditHonorarioButton({ row }: { row: HonorarioRow }) {
 
   function save() {
     startTransition(async () => {
-      await updateHonorario(row.id, { porcentaje: Number(porcentaje), comentario: comentario || null });
+      const resultado = await updateHonorario(row.id, { porcentaje: porcentaje.trim() ? Number(porcentaje) : null, comentario: comentario || null });
+      if (!resultado.ok) {
+        toast.error(resultado.message);
+        return;
+      }
       setOpen(false);
     });
   }
@@ -71,6 +77,7 @@ function EditHonorarioButton({ row }: { row: HonorarioRow }) {
             <DialogTitle>Editar honorario</DialogTitle>
             <DialogDescription>
               Ajusta el porcentaje únicamente para este registro. La comisión se recalculará con el total del servicio.
+              {row.estado === "LIQUIDADO" ? " Como ya está liquidado, su gasto en Egresos también cambiará." : null}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">

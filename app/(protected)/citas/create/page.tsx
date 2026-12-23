@@ -1,63 +1,10 @@
-import { getSessionPermisos } from "@/auth";
-import HeaderComponent from "@/components/HeaderComponent";
-import NoAcceso from "@/components/noAccess";
-import { CalendarPlus } from "lucide-react";
-import { CitaFormulario } from "../components/Form";
-import { getSeguimientoContextoParaCita } from "../actions";
-import { getPacientesActivos } from "../../pacientes/actions";
-import { getMedicosActivos } from "../../medicos/actions";
-import { getConsultoriosActios } from "../../consultorios/actions";
+import { redirect } from "next/navigation";
 
-export default async function CreateCitaPage(
-  props: {
-    searchParams: Promise<{ pacienteId?: string; seguimientoId?: string }>;
-  }
-) {
-  const searchParams = await props.searchParams;
-  const permisos = await getSessionPermisos();
-
-  if (!permisos?.includes("crear_citas")) {
-    return <NoAcceso />;
-  }
-
-  const seguimientoContexto = searchParams.seguimientoId
-    ? await getSeguimientoContextoParaCita(searchParams.seguimientoId)
-    : null;
-
-  const [pacientes, medicos, consultorios] = await Promise.all([
-    getPacientesActivos(),
-    getMedicosActivos(),
-    getConsultoriosActios(),
-  ]);
-
-  const pacienteId = seguimientoContexto?.pacienteId || searchParams.pacienteId || "";
-
-  const initialData = {
-    id: "",
-    pacienteId,
-    medicoId: "",
-    consultorioId: "",
-    fechaHora: new Date(),
-    estado: "programada",
-    motivo: seguimientoContexto?.motivo || "",
-    observacion: "",
-  };
-
-  return (
-    <div>
-      <HeaderComponent
-        Icon={CalendarPlus}
-        description="En este apartado podra crear una nueva cita."
-        screenName="Crear Cita"
-      />
-      <CitaFormulario
-        isUpdate={false}
-        initialData={initialData}
-        pacientes={pacientes}
-        medicos={medicos}
-        consultorios={consultorios}
-        defaultPacienteId={pacienteId}
-      />
-    </div>
-  );
+/** La cita se crea en un panel de la agenda. Esta dirección lo abre con el paciente o el seguimiento ya puesto. */
+export default async function CreateCitaPage({ searchParams }: { searchParams: Promise<{ pacienteId?: string; seguimientoId?: string }> }) {
+  const { pacienteId, seguimientoId } = await searchParams;
+  const params = new URLSearchParams({ nueva: "1" });
+  if (pacienteId) params.set("pacienteId", pacienteId);
+  if (seguimientoId) params.set("seguimientoId", seguimientoId);
+  redirect(`/citas?${params}`);
 }

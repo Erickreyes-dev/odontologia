@@ -1,12 +1,11 @@
 import { getSession } from "@/auth";
 import { AppSidebar } from "@/components/app-sidebar";
-import { AppHelpGuide } from "@/components/tour/app-help-guide";
 import { InitialSetupGuard } from "@/components/initial-setup-guard";
 import { SubscriptionAccessGuard } from "@/components/subscription-access-guard";
 import { TenantCurrencyProvider } from "@/components/tenant-currency";
 import { WhatsappWebProvider } from "@/components/whatsapp-web";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { AlertTriangle, BadgeCheck, Timer } from "lucide-react";
+import { AlertTriangle, Timer } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getQuickActionCatalogs } from "./quick-actions/actions";
 import { QuickActionsPopover } from "@/components/quick-actions-popover";
@@ -14,7 +13,9 @@ import { prisma } from "@/lib/prisma";
 import { resolveTenantCurrency } from "@/lib/country-currency";
 import { resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { getServerTranslator } from "@/lib/i18n/settings";
-import { LanguageSwitcher } from "@/components/i18n/language-switcher";
+import { SectionTabs } from "@/components/section-tabs";
+import { getAllowedSections } from "@/lib/navigation";
+import { landingFont } from "@/app/(public)/components/landing/font";
 
 
 type InitialSetupState = {
@@ -167,23 +168,20 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const quickData = await getQuickActionCatalogs();
   const packageName = tenantPlan?.paquete?.nombre ?? tenantPlan?.plan ?? t("layout.noPackage");
   const trialDaysLeft = calculateTrialDaysLeft(tenantPlan?.trialEndsAt);
+  const sections = getAllowedSections(sesion.Permiso ?? []);
 
   return (
-    <SidebarProvider>
-      <AppSidebar />
-      <main className="w-full overflow-x-hidden p-2" data-tour="main-content">
-        <div className="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex min-w-0 items-center gap-2">
-            <SidebarTrigger data-tour="sidebar-trigger" />
-            <LanguageSwitcher />
+    <SidebarProvider className={landingFont.variable} style={{ "--sidebar-width": "14rem" } as React.CSSProperties}>
+      <AppSidebar usuario={sesion} sections={sections} packageName={packageName} />
+      {/* clip y no hidden: con hidden, lo que debe quedarse fijo al bajar (la cuenta de la consulta) deja de hacerlo. */}
+      <main className="w-full min-w-0 overflow-x-clip p-2" data-tour="main-content">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <SidebarTrigger className="h-9 w-9 shrink-0" data-tour="sidebar-trigger" />
+            <SectionTabs sections={sections} />
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
             {quickData ? <QuickActionsPopover data={quickData} /> : null}
-            <div className="hidden rounded-xl border bg-card px-3 py-1.5 text-xs sm:flex sm:items-center sm:gap-2">
-              <BadgeCheck className="h-3.5 w-3.5 text-cyan-500" />
-              <span className="text-muted-foreground">{t("layout.currentPackage")}</span>
-              <span className="font-semibold text-foreground">{packageName}</span>
-            </div>
             {tenantPlan && effectiveStatus !== "vigente" ? (
               <div className="hidden rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 sm:flex sm:items-center sm:gap-2 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
                 <AlertTriangle className="h-3.5 w-3.5" />
@@ -197,7 +195,6 @@ export default async function Layout({ children }: { children: React.ReactNode }
                 <span className="font-semibold text-foreground">{`${trialDaysLeft} ${t("layout.remainingDays")}`}</span>
               </div>
             ) : null}
-            <AppHelpGuide />
           </div>
         </div>
         <InitialSetupGuard isSetupCompleted={isInitialSetupComplete}>

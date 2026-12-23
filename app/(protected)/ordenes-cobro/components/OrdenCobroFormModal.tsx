@@ -1,228 +1,157 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
+import { useState, type FormEvent } from "react";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { useDatosCobro } from "@/app/(protected)/pagos/components/use-datos-cobro";
+import { ElegirPaciente } from "@/components/elegir-paciente";
 import { CurrencySymbol } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Field,
-  FieldContent,
-  FieldError,
-  FieldLabel,
-} from "@/components/ui/field";
-import { CreateOrdenCobroSchema } from "../schema";
-import {
-  createOrdenCobro,
-  getPlanesByPaciente,
-  getFinanciamientosByPaciente,
-  getCuotaPendiente,
-} from "../actions";
-import { toast } from "sonner";
-import type { CreateOrdenCobroInput } from "../schema";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { hayListaAbierta } from "@/lib/utils";
+import { createOrdenCobro } from "../actions";
 
-export function OrdenCobroFormModal({
-  open,
-  onOpenChange,
-  pacientes = [],
-  onSuccess,
-}: {
+type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  pacientes: { id: string; nombre: string; apellido: string }[];
-  onSuccess: () => void;
-}) {
-  const form = useForm<CreateOrdenCobroInput>({
-    resolver: zodResolver(CreateOrdenCobroSchema),
-    defaultValues: {
-      pacienteId: "",
-      planTratamientoId: null,
-      financiamientoId: null,
-      monto: 0,
-      concepto: "",
-    },
-  });
+  pacienteId?: string;
+  /** Con financiamiento, la orden se propone por su próxima cuota. */
+  financiamientoId?: string;
+  onSuccess: (ordenId: string) => void;
+};
 
-  const pacienteId = form.watch("pacienteId");
-  const financiamientoId = form.watch("financiamientoId");
-
-  const [planes, setPlanes] = useState<{ id: string; nombre: string }[]>([]);
-  const [financiamientos, setFinanciamientos] = useState<{ id: string }[]>([]);
-
-  /* 🔁 Al cambiar paciente */
-  useEffect(() => {
-    if (!pacienteId) return;
-
-    const cargarDependencias = async () => {
-
-      form.setValue("planTratamientoId", null);
-      form.setValue("financiamientoId", null);
-      form.setValue("monto", 0);
-      form.setValue("concepto", "");
-
-      const [planesDb, financiamientosDb] = await Promise.all([
-        getPlanesByPaciente(pacienteId),
-        getFinanciamientosByPaciente(pacienteId),
-      ]);
-
-      setPlanes(planesDb);
-      setFinanciamientos(financiamientosDb);
-
-    };
-
-    cargarDependencias();
-  }, [pacienteId, form]);
-
-  /* 💰 Al seleccionar financiamiento */
-  useEffect(() => {
-    if (!financiamientoId) return;
-
-    const cargarCuota = async () => {
-      const cuota = await getCuotaPendiente(financiamientoId);
-
-      if (!cuota) {
-        toast.error("El financiamiento no tiene cuotas pendientes");
-        form.setValue("financiamientoId", null);
-        return;
-      }
-
-      form.setValue("monto", Number(cuota.monto));
-      form.setValue("concepto", `Cuota ${cuota.numero} de financiamiento`);
-    };
-
-    cargarCuota();
-  }, [financiamientoId, form]);
-
-  const onSubmit = async (data: CreateOrdenCobroInput) => {
-    const result = await createOrdenCobro(data);
-
-    if (result.success) {
-      toast.success("Orden de cobro creada");
-      onOpenChange(false);
-      onSuccess?.();
-    } else {
-      toast.error(result.error);
-    }
-  };
-
+export function OrdenCobroFormModal(props: Props) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+    <Dialog open={props.open} onOpenChange={(open) => (open || !hayListaAbierta()) && props.onOpenChange(open)}>
+      <DialogContent className="max-h-[90svh] max-w-md overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Generar Orden de Cobro</DialogTitle>
+          <DialogTitle>Nueva orden de cobro</DialogTitle>
+          <DialogDescription>Anota algo que el paciente debe pagar. Después puedes cobrarlo todo o por partes.</DialogDescription>
         </DialogHeader>
-
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-          {/* PACIENTE */}
-          <Field>
-            <FieldLabel>Paciente</FieldLabel>
-            <FieldContent>
-              <Select
-                value={pacienteId}
-                onValueChange={(v) => form.setValue("pacienteId", v)}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccione un paciente" />
-                </SelectTrigger>
-                <SelectContent>
-                  {pacientes.map((p: { id: string; nombre: string; apellido: string }) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.nombre} {p.apellido}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FieldContent>
-            <FieldError errors={[form.formState.errors.pacienteId]} />
-          </Field>
-
-          {/* PLAN */}
-          {planes.length > 0 && (
-            <Field>
-              <FieldLabel>Plan de tratamiento</FieldLabel>
-              <Select
-                value={form.watch("planTratamientoId") || ""}
-                onValueChange={(v) => form.setValue("planTratamientoId", v)}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccione un plan" />
-                </SelectTrigger>
-                <SelectContent>
-                  {planes.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.nombre}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          )}
-
-          {/* FINANCIAMIENTO */}
-          {financiamientos.length > 0 && (
-            <Field>
-              <FieldLabel>Financiamiento</FieldLabel>
-              <Select
-                value={financiamientoId || ""}
-                onValueChange={(v) =>
-                  form.setValue("financiamientoId", v || null)
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccione un financiamiento" />
-                </SelectTrigger>
-                <SelectContent>
-                  {financiamientos.map((f) => (
-                    <SelectItem key={f.id} value={f.id}>
-                      Financiamiento #{f.id.slice(0, 8)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          )}
-
-          {/* MONTO */}
-          <Field>
-            <FieldLabel>Monto (<CurrencySymbol />)</FieldLabel>
-            <Input
-              type="number"
-              disabled={Boolean(financiamientoId)}
-              {...form.register("monto", { valueAsNumber: true })}
-            />
-          </Field>
-
-          {/* CONCEPTO */}
-          <Field>
-            <FieldLabel>Concepto</FieldLabel>
-            <Textarea {...form.register("concepto")} />
-          </Field>
-
-          <DialogFooter>
-            <Button variant="outline" type="button" onClick={() => onOpenChange(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit">Crear orden</Button>
-          </DialogFooter>
-        </form>
+        <Formulario {...props} />
       </DialogContent>
     </Dialog>
   );
 }
 
+function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", financiamientoId: financiamientoInicial = "", onSuccess }: Props) {
+  const { datos, error: errorDatos } = useDatosCobro();
+  const [pacienteId, setPacienteId] = useState(pacienteInicial);
+  const [planId, setPlanId] = useState("");
+  const [financiamientoId, setFinanciamientoId] = useState(financiamientoInicial);
+  const [concepto, setConcepto] = useState("");
+  const [monto, setMonto] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const planes = datos?.planes.filter((plan) => plan.pacienteId === pacienteId) ?? [];
+  const financiamientos = datos?.financiamientos.filter((otro) => otro.pacienteId === pacienteId) ?? [];
+  const cuota = financiamientos.find((otro) => otro.id === financiamientoId);
+
+  const guardar = async (event: FormEvent) => {
+    event.preventDefault();
+    const total = cuota ? cuota.monto : Math.round((Number(monto) || 0) * 100) / 100;
+    const texto = cuota ? `Cuota ${cuota.numero} de financiamiento` : concepto.trim();
+    if (!pacienteId) return setError("Elige al paciente.");
+    if (texto.length < 3) return setError("Escribe qué se le cobra.");
+    if (total <= 0) return setError("Escribe el monto.");
+
+    setError(null);
+    setGuardando(true);
+    try {
+      const resultado = await createOrdenCobro({
+        pacienteId,
+        planTratamientoId: planId || null,
+        financiamientoId: cuota?.id ?? null,
+        monto: total,
+        concepto: texto,
+      });
+      if (!resultado.success) return setError(resultado.error);
+      toast.success("Orden de cobro creada");
+      onOpenChange(false);
+      onSuccess(resultado.data.id);
+    } catch {
+      setError("No se pudo guardar. Revisa tu conexión e intenta de nuevo.");
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  if (errorDatos) return <p role="alert" className="text-sm text-red-700 dark:text-red-400">No se pudieron cargar los pacientes. Cierra e intenta de nuevo.</p>;
+
+  return (
+    <form onSubmit={guardar} noValidate className="space-y-4">
+      <div className="space-y-1.5">
+        <Label>Paciente</Label>
+        <ElegirPaciente
+          pacientes={datos?.pacientes ?? []}
+          valor={pacienteId}
+          respaldo={datos ? undefined : "Cargando…"}
+          onChange={(id) => {
+            setPacienteId(id);
+            setPlanId("");
+            setFinanciamientoId("");
+          }}
+        />
+      </div>
+
+      {financiamientos.length > 0 ? (
+        <div className="space-y-1.5">
+          <Label htmlFor="orden-financiamiento">¿Es la cuota de un financiamiento?</Label>
+          <NativeSelect id="orden-financiamiento" value={cuota?.id ?? ""} onChange={(event) => setFinanciamientoId(event.target.value)}>
+            <option value="">No, es otro cobro</option>
+            {financiamientos.map((otro) => (
+              <option key={otro.id} value={otro.id}>{`Cuota ${otro.numero}, ${otro.nombre}`}</option>
+            ))}
+          </NativeSelect>
+        </div>
+      ) : null}
+
+      {!cuota ? (
+        <div className="space-y-1.5">
+          <Label htmlFor="orden-concepto">¿Qué se le cobra?</Label>
+          <Input id="orden-concepto" value={concepto} maxLength={190} placeholder="Limpieza dental" onChange={(event) => setConcepto(event.target.value)} className="h-11" />
+        </div>
+      ) : null}
+
+      <div className="space-y-1.5">
+        <Label htmlFor="orden-monto">Monto (<CurrencySymbol />)</Label>
+        <Input
+          id="orden-monto"
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="0.01"
+          disabled={Boolean(cuota)}
+          value={cuota ? cuota.monto : monto}
+          onChange={(event) => setMonto(event.target.value)}
+          className="h-11"
+        />
+      </div>
+
+      {planes.length > 0 && !cuota ? (
+        <div className="space-y-1.5">
+          <Label htmlFor="orden-plan">Plan de tratamiento (opcional)</Label>
+          <NativeSelect id="orden-plan" value={planId} onChange={(event) => setPlanId(event.target.value)}>
+            <option value="">Ninguno</option>
+            {planes.map((plan) => (
+              <option key={plan.id} value={plan.id}>{plan.nombre}</option>
+            ))}
+          </NativeSelect>
+        </div>
+      ) : null}
+
+      {error ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950/50 dark:text-red-100">{error}</p> : null}
+      <DialogFooter className="gap-2">
+        <Button variant="outline" type="button" onClick={() => onOpenChange(false)}>Cancelar</Button>
+        <Button type="submit" variant="brand" disabled={guardando || !datos}>
+          {guardando ? <Loader2 className="animate-spin" aria-hidden /> : null}
+          {guardando ? "Guardando…" : "Crear orden"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}

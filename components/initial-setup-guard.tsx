@@ -11,6 +11,7 @@ type InitialSetupGuardProps = {
 
 const SETUP_ALLOWED_PREFIXES = [
   "/configuracion-inicial",
+  "/ajustes",
   "/puestos",
   "/empleados",
   "/profesiones",

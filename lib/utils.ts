@@ -127,3 +127,9 @@ export const calcularEdadColumns = (birthDate: Date): number => {
 
   return age;
 };
+
+/**
+ * Con una lista abierta dentro de un panel o ventana, Escape debe cerrar solo la lista. Se consulta antes de cerrar
+ * el panel, para no perder lo escrito.
+ */
+export const hayListaAbierta = () => document.querySelector("[data-radix-popper-content-wrapper] [data-state=open]") !== null;

@@ -5,7 +5,6 @@ import { DollarSign } from "lucide-react";
 import { getFinanciamientoDetalle } from "../../actions";
 import { notFound } from "next/navigation";
 import { FinanciamientoDetalleClient } from "../../components/FinanciamientoDetalleClient";
-import { getOrdenesCobroPendientes } from "@/app/(protected)/ordenes-cobro/actions";
 
 export default async function FinanciamientoDetallePage({
 
@@ -20,22 +19,11 @@ export default async function FinanciamientoDetallePage({
   }
 
   const { id } = await params;
-  const [financiamiento, ordenesCobro] = await Promise.all([
-    getFinanciamientoDetalle(id),
-    getOrdenesCobroPendientes(),
-  ]);
+  const financiamiento = await getFinanciamientoDetalle(id);
 
   if (!financiamiento) {
     notFound();
   }
-
-  const financiamientosConEste = [
-    {
-      ...financiamiento,
-      pacienteNombre: financiamiento.pacienteNombre ?? "",
-      cuotasLista: financiamiento.cuotasLista ?? [],
-    },
-  ];
 
   return (
     <div className="container mx-auto py-2">
@@ -47,8 +35,7 @@ export default async function FinanciamientoDetallePage({
 
       <FinanciamientoDetalleClient
         financiamiento={financiamiento}
-        financiamientosParaPago={financiamientosConEste}
-        ordenesCobro={ordenesCobro}
+        puedeCobrar={permisos.includes("crear_pagos")}
       />
     </div>
   );

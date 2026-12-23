@@ -5,8 +5,10 @@ import { deleteTenantFileFromS3 } from "@/lib/s3";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
+import type * as z from "zod";
 import { Consulta, ConsultaSchema } from "./schema";
-import { tenantWhere, withTenantData } from "@/lib/tenant-query";
+import { bloquearFinanciamiento, cuotasSinOrden } from "@/lib/cobros";
+import { tenantWhere } from "@/lib/tenant-query";
 import { getTenantContext } from "@/lib/tenant";
 import { Prisma } from "@/lib/generated/prisma";
 import { createAuditLog } from "@/lib/audit-log";
@@ -31,26 +33,6 @@ const parseOdontogramaDetalle = (value: string | null | undefined): Consulta["od
     return [];
   }
 };
-
-async function calcularTotalProductosVenta(
-  tx: Prisma.TransactionClient | typeof prisma,
-  productos: { productoId: string; cantidad: number }[]
-) {
-  if (!productos.length) return 0;
-
-  const productosDB = await tx.producto.findMany({
-    where: { id: { in: productos.map((p) => p.productoId) } },
-    select: { id: true, tipo: true, precioVenta: true },
-  });
-
-  const map = new Map(productosDB.map((p) => [p.id, p]));
-  return productos.reduce((acc, item) => {
-    const producto = map.get(item.productoId);
-    if (!producto || producto.tipo !== "VENTA") return acc;
-    return acc + Number(producto.precioVenta ?? 0) * item.cantidad;
-  }, 0);
-}
-
 
 function acumularCantidades(productos: { productoId: string; cantidad: number }[]) {
   const cantidades = new Map<string, number>();
@@ -88,26 +70,26 @@ async function ajustarStockProductosConsulta(
   const stockAjustes = calcularAjustesStock(productosAnteriores, productosActuales);
   if (stockAjustes.size === 0) return;
 
-  const productosIds = Array.from(stockAjustes.keys());
+  // Siempre en el mismo orden, para que dos consultas con los mismos productos no se esperen entre sí.
+  const productosIds = Array.from(stockAjustes.keys()).sort();
   const productosDB = await tx.producto.findMany({
     where: { tenantId, id: { in: productosIds } },
     select: { id: true, stock: true, nombre: true },
   });
   const stockMap = new Map(productosDB.map((producto) => [producto.id, producto]));
 
-  for (const [productoId, delta] of stockAjustes.entries()) {
+  for (const productoId of productosIds) {
+    const delta = stockAjustes.get(productoId) ?? 0;
     const productoDB = stockMap.get(productoId);
-    if (!productoDB) throw new Error("Uno de los productos seleccionados no existe en este tenant");
-    if (delta > 0 && productoDB.stock < delta) {
-      throw new Error(`Stock insuficiente para ${productoDB.nombre}. Disponible: ${productoDB.stock}`);
-    }
+    if (!productoDB) throw new Error("Uno de los productos seleccionados no existe");
 
-    const actualizado = await tx.producto.update({
-      where: { id: productoId },
-      data: {
-        stock: delta > 0 ? { decrement: delta } : { increment: Math.abs(delta) },
-      },
+    // La existencia se comprueba al rebajar, para que dos consultas a la vez no dejen el inventario en negativo.
+    const { count } = await tx.producto.updateMany({
+      where: { id: productoId, tenantId, ...(delta > 0 && { stock: { gte: delta } }) },
+      data: { stock: { increment: -delta } },
     });
+    if (count === 0) throw new Error(`No hay suficiente ${productoDB.nombre} en inventario. Disponible: ${productoDB.stock}`);
+    const actualizado = await tx.producto.findUniqueOrThrow({ where: { id: productoId }, select: { stock: true } });
 
     await createAuditLog({
       accion: "MODIFICAR",
@@ -119,40 +101,6 @@ async function ajustarStockProductosConsulta(
       valoresDespues: { id: productoId, nombre: productoDB.nombre, stock: actualizado.stock },
       metadata: { consultaId, cantidadAjustada: delta, motivo: "consulta_producto" },
     }, tx);
-  }
-}
-
-async function validarStockDisponible(
-  tx: Prisma.TransactionClient,
-  productos: { productoId: string; cantidad: number }[]
-) {
-  if (!productos.length) return;
-
-  const requeridos = new Map<string, number>();
-  for (const producto of productos) {
-    requeridos.set(
-      producto.productoId,
-      (requeridos.get(producto.productoId) ?? 0) + producto.cantidad
-    );
-  }
-
-  const productosDB = await tx.producto.findMany({
-    where: { id: { in: Array.from(requeridos.keys()) } },
-    select: { id: true, nombre: true, stock: true },
-  });
-
-  const stockPorProducto = new Map(productosDB.map((producto) => [producto.id, producto]));
-
-  for (const [productoId, cantidad] of requeridos.entries()) {
-    const producto = stockPorProducto.get(productoId);
-    if (!producto) {
-      throw new Error("Uno de los productos seleccionados no existe");
-    }
-    if (cantidad > producto.stock) {
-      throw new Error(
-        `No puede usar más de ${producto.stock} unidades de ${producto.nombre}. Solicitado: ${cantidad}`
-      );
-    }
   }
 }
 
@@ -316,496 +264,213 @@ export async function getConsultaById(id: string): Promise<Consulta | null> {
   }
 }
 
+type DatosConsulta = z.output<typeof ConsultaSchema>;
+
 /**
- * Crea o actualiza una consulta
+ * Único lugar donde se guarda una consulta, con todo lo que cambia en otros módulos: productos (inventario), cita
+ * (agenda) y seguimiento (plan de tratamiento). Se usa dentro de una transacción: o se guarda todo, o nada.
  */
-export async function upsertConsulta(
-  data: Consulta
-): Promise<{ success: true; data: Consulta } | { success: false; error: string }> {
-  try {
-  await requirePermission("editar_citas", "crear_citas");
-    const validatedData = ConsultaSchema.parse(data);
-    const { tenantId } = await getTenantContext();
-    const cita = await prisma.cita.findFirst({
-      where: await tenantWhere<Prisma.CitaWhereInput>({ id: validatedData.citaId }),
-      select: { pacienteId: true },
+async function guardarConsultaEnTx(tx: Prisma.TransactionClient, datos: DatosConsulta, finalizar: boolean) {
+  // Dos guardados a la vez se atienden uno por uno, para no rebajar el inventario ni generar el cobro dos veces.
+  const { tenantId } = await getTenantContext();
+  await tx.$queryRaw`SELECT id FROM Cita WHERE id = ${datos.citaId} AND tenantId = ${tenantId} FOR UPDATE`;
+  if (finalizar && datos.financiamientoId) await bloquearFinanciamiento(tx, datos.financiamientoId);
+  const cita = await tx.cita.findFirst({ where: { id: datos.citaId, tenantId }, select: { id: true, pacienteId: true } });
+  if (!cita) throw new Error("La cita no existe");
+
+  // La consulta se busca por la cita y la clínica, nunca por el id que manda la pantalla.
+  const previa = await tx.consulta.findUnique({ where: { citaId: cita.id }, include: { productos: { select: { productoId: true, cantidad: true } } } });
+  const servicios = datos.servicios ?? [];
+  const productos = datos.productos ?? [];
+
+  const serviciosIds = [...new Set(servicios.map((servicio) => servicio.servicioId))];
+  if ((await tx.servicio.count({ where: { tenantId, id: { in: serviciosIds } } })) !== serviciosIds.length) {
+    throw new Error("Uno de los servicios seleccionados no existe");
+  }
+  const productosDB = await tx.producto.findMany({
+    where: { tenantId, id: { in: productos.map((producto) => producto.productoId) } },
+    select: { id: true, tipo: true, precioVenta: true },
+  });
+  const precios = new Map(productosDB.map((producto) => [producto.id, producto.tipo === "VENTA" ? Number(producto.precioVenta ?? 0) : 0]));
+  if (productos.some((producto) => !precios.has(producto.productoId))) throw new Error("Uno de los productos seleccionados no existe");
+
+  let totalServicios = servicios.reduce((total, servicio) => total + servicio.precioAplicado * servicio.cantidad, 0);
+  if (datos.promocionId) {
+    // Una promoción que ya estaba en la consulta se respeta aunque después se haya desactivado.
+    const promocion = await tx.promocion.findFirst({
+      where: { id: datos.promocionId, tenantId, ...(previa?.promocionId !== datos.promocionId && { activo: true }) },
+      select: { precioPromocional: true },
     });
+    if (!promocion) throw new Error("La promoción seleccionada no existe o no está disponible");
+    // La promoción cubre los servicios; los productos vendidos se suman aparte.
+    totalServicios = Number(promocion.precioPromocional);
+  }
+  if (datos.financiamientoId) {
+    const financiamiento = await tx.financiamiento.findFirst({ where: { id: datos.financiamientoId, tenantId, pacienteId: cita.pacienteId }, select: { id: true } });
+    if (!financiamiento) throw new Error("El financiamiento seleccionado no pertenece al paciente");
+  }
 
-    if (!cita) {
-      return { success: false, error: "La cita no existe" };
-    }
+  const totalProductos = productos.reduce((total, producto) => total + (precios.get(producto.productoId) ?? 0) * producto.cantidad, 0);
+  const descuento = Math.min(Math.max(Number(datos.descuento ?? 0), 0), 100);
+  const total = Math.round((totalServicios + totalProductos) * (1 - descuento / 100) * 100) / 100;
 
-    const totalServicios =
-      validatedData.servicios?.reduce(
-        (acc, servicio) => acc + servicio.precioAplicado * servicio.cantidad,
-        0
-      ) ?? 0;
+  const campos = {
+    fechaConsulta: datos.fechaConsulta ?? null,
+    diagnostico: datos.diagnostico,
+    notas: datos.notas,
+    observacionesClinicas: datos.observacionesClinicas,
+    piezasTratadas: JSON.stringify(datos.piezasTratadas ?? []),
+    odontogramaDetalle: JSON.stringify(datos.odontogramaDetalle ?? []),
+    seguimientoId: datos.seguimientoId || null,
+    financiamientoId: datos.financiamientoId || null,
+    promocionId: datos.promocionId || null,
+    total,
+    descuento,
+  };
+  const consultaId = previa?.id ?? randomUUID();
+  if (previa) {
+    await tx.consulta.update({ where: { id: consultaId }, data: campos });
+    await tx.consultaServicio.deleteMany({ where: { consultaId } });
+    await tx.consultaProducto.deleteMany({ where: { consultaId } });
+  } else {
+    await tx.consulta.create({ data: { id: consultaId, tenantId, citaId: cita.id, ...campos } });
+  }
+  await tx.consultaServicio.createMany({
+    data: servicios.map(({ servicioId, precioAplicado, cantidad }) => ({ id: randomUUID(), tenantId, consultaId, servicioId, precioAplicado, cantidad })),
+  });
+  await tx.consultaProducto.createMany({
+    data: productos.map(({ productoId, cantidad }) => ({ id: randomUUID(), tenantId, consultaId, productoId, cantidad, precioUnitarioAplicado: precios.get(productoId) ?? 0 })),
+  });
 
-    const descuentoPorcentaje = Math.min(Math.max(Number(validatedData.descuento ?? 0), 0), 100);
-    let totalConsulta = totalServicios + await calcularTotalProductosVenta(prisma, validatedData.productos ?? []);
-    if (validatedData.promocionId) {
-      const promocion = await prisma.promocion.findFirst({
-        where: await tenantWhere<Prisma.PromocionWhereInput>({
-          id: validatedData.promocionId,
-          activo: true,
-        }),
-        select: { precioPromocional: true },
-      });
-      if (!promocion) {
-        return { success: false, error: "La promoción seleccionada no existe o no está disponible" };
-      }
-      totalConsulta = Number(promocion.precioPromocional);
-    }
+  await ajustarStockProductosConsulta(tx, tenantId, consultaId, previa?.productos ?? [], productos);
+  if (!previa || finalizar) await tx.cita.update({ where: { id: cita.id }, data: { estado: "atendida" } });
 
-    const descuentoMonto = totalConsulta * (descuentoPorcentaje / 100);
-    totalConsulta = Math.max(totalConsulta - descuentoMonto, 0);
+  const planTratamientoId = campos.seguimientoId ? await completarSeguimiento(tx, tenantId, campos.seguimientoId, cita, finalizar) : null;
 
-    // Verificar si ya existe una consulta para esta cita
-    const existingConsulta = await prisma.consulta.findFirst({
-      where: await tenantWhere<Prisma.ConsultaWhereInput>({ citaId: validatedData.citaId }),
-    });
+  return { tenantId, consultaId, previa, total, pacienteId: cita.pacienteId, planTratamientoId };
+}
 
-    let consultaId: string;
+/** Marca como realizada la etapa del plan que se atendió. Al finalizar, si ya no queda ninguna, completa el plan. */
+async function completarSeguimiento(tx: Prisma.TransactionClient, tenantId: string, seguimientoId: string, cita: { id: string; pacienteId: string }, finalizar: boolean) {
+  const seguimiento = await tx.seguimiento.findFirst({
+    where: { id: seguimientoId, tenantId, pacienteId: cita.pacienteId },
+    select: { fechaRealizada: true, etapa: { select: { planId: true } } },
+  });
+  if (!seguimiento) throw new Error("El seguimiento seleccionado no pertenece al paciente");
+  const { planId } = seguimiento.etapa;
+  await tx.seguimiento.update({
+    where: { id: seguimientoId },
+    // Guardar otra vez la consulta no cambia el día en que se realizó.
+    data: { estado: "REALIZADO", fechaRealizada: seguimiento.fechaRealizada ?? new Date(), citaId: cita.id },
+  });
+  if (finalizar && (await tx.seguimiento.count({ where: { tenantId, etapa: { planId }, estado: "PENDIENTE" } })) === 0) {
+    await tx.planTratamiento.updateMany({ where: { id: planId, tenantId, estado: "ACTIVO" }, data: { estado: "COMPLETADO", fechaFin: new Date() } });
+  }
+  return planId;
+}
 
-    if (existingConsulta) {
-      // Actualizar consulta existente
-      await prisma.$transaction(async (tx) => {
-        const productosExistentes = await tx.consultaProducto.findMany({
-          where: { consultaId: existingConsulta.id },
-          select: { productoId: true, cantidad: true },
-        });
-
-        await ajustarStockProductosConsulta(
-          tx,
-          tenantId,
-          existingConsulta.id,
-          productosExistentes,
-          validatedData.productos ?? []
-        );
-
-        await tx.consulta.update({
-          where: { id: existingConsulta.id },
-          data: {
-            fechaConsulta: validatedData.fechaConsulta ?? null,
-            diagnostico: validatedData.diagnostico,
-            notas: validatedData.notas,
-            observacionesClinicas: validatedData.observacionesClinicas,
-            piezasTratadas: JSON.stringify(validatedData.piezasTratadas ?? []),
-            odontogramaDetalle: JSON.stringify(validatedData.odontogramaDetalle ?? []),
-            seguimientoId: validatedData.seguimientoId ?? null,
-            financiamientoId: validatedData.financiamientoId ?? null,
-            promocionId: validatedData.promocionId ?? null,
-            total: totalConsulta,
-            descuento: descuentoPorcentaje,
-          },
-        });
-        await tx.consultaServicio.deleteMany({ where: { consultaId: existingConsulta.id } });
-        await tx.consultaProducto.deleteMany({ where: { consultaId: existingConsulta.id } });
-        if (validatedData.servicios?.length) {
-          await tx.consultaServicio.createMany({
-            data: validatedData.servicios.map((servicio) => ({
-              id: randomUUID(),
-              tenantId,
-              consultaId: existingConsulta.id,
-              servicioId: servicio.servicioId,
-              precioAplicado: servicio.precioAplicado,
-              cantidad: servicio.cantidad,
-            })),
-          });
-        }
-        if (validatedData.productos?.length) {
-          const productosDB = await tx.producto.findMany({
-            where: { id: { in: validatedData.productos.map((p) => p.productoId) } },
-            select: { id: true, tipo: true, precioVenta: true },
-          });
-          const precioProductoMap = new Map(productosDB.map((p) => [p.id, p]));
-          await tx.consultaProducto.createMany({
-            data: validatedData.productos.map((producto) => ({
-              id: randomUUID(),
-              tenantId,
-              consultaId: existingConsulta.id,
-              productoId: producto.productoId,
-              cantidad: producto.cantidad,
-              precioUnitarioAplicado:
-                precioProductoMap.get(producto.productoId)?.tipo === "VENTA"
-                  ? Number(precioProductoMap.get(producto.productoId)?.precioVenta ?? 0)
-                  : 0,
-            })),
-          });
-        }
-
-        if (validatedData.seguimientoId) {
-          const seguimiento = await tx.seguimiento.findUnique({
-            where: { id: validatedData.seguimientoId },
-            select: { id: true, pacienteId: true, etapa: { select: { planId: true } } },
-          });
-          if (!seguimiento || seguimiento.pacienteId !== cita.pacienteId) {
-            throw new Error("El seguimiento seleccionado no pertenece al paciente");
-          }
-          await tx.seguimiento.update({
-            where: { id: validatedData.seguimientoId },
-            data: {
-              estado: "REALIZADO",
-              fechaRealizada: new Date(),
-              citaId: validatedData.citaId,
-            },
-          });
-        }
-      });
-      consultaId = existingConsulta.id;
-    } else {
-      // Crear nueva consulta
-      consultaId = randomUUID();
-      await prisma.$transaction(async (tx) => {
-        await validarStockDisponible(tx, validatedData.productos ?? []);
-
-        await tx.consulta.create({
-          data: await withTenantData({
-            id: consultaId,
-            citaId: validatedData.citaId,
-            fechaConsulta: validatedData.fechaConsulta ?? null,
-            diagnostico: validatedData.diagnostico,
-            notas: validatedData.notas,
-            observacionesClinicas: validatedData.observacionesClinicas,
-            piezasTratadas: JSON.stringify(validatedData.piezasTratadas ?? []),
-            odontogramaDetalle: JSON.stringify(validatedData.odontogramaDetalle ?? []),
-            seguimientoId: validatedData.seguimientoId ?? null,
-            financiamientoId: validatedData.financiamientoId ?? null,
-            promocionId: validatedData.promocionId ?? null,
-            total: totalConsulta,
-            descuento: descuentoPorcentaje,
-            detalles: validatedData.servicios?.length
-              ? {
-                  create: validatedData.servicios.map((servicio) => ({
-                    id: randomUUID(),
-                    tenantId,
-                    servicioId: servicio.servicioId,
-                    precioAplicado: servicio.precioAplicado,
-                    cantidad: servicio.cantidad,
-                  })),
-                }
-              : undefined,
-            productos: validatedData.productos?.length
-              ? {
-                  create: validatedData.productos.map((producto) => ({
-                    id: randomUUID(),
-                    tenantId,
-                    productoId: producto.productoId,
-                    cantidad: producto.cantidad,
-                    precioUnitarioAplicado: producto.precioUnitarioAplicado ?? 0,
-                  })),
-                }
-              : undefined,
-          }),
-        });
-
-        await ajustarStockProductosConsulta(
-          tx,
-          tenantId,
-          consultaId,
-          [],
-          validatedData.productos ?? []
-        );
-
-        // Actualizar el estado de la cita a "atendida"
-        await tx.cita.update({
-          where: { id: validatedData.citaId },
-          data: { estado: "atendida" },
-        });
-
-        if (validatedData.seguimientoId) {
-          const seguimiento = await tx.seguimiento.findUnique({
-            where: { id: validatedData.seguimientoId },
-            select: { id: true, pacienteId: true, etapa: { select: { planId: true } } },
-          });
-          if (!seguimiento || seguimiento.pacienteId !== cita.pacienteId) {
-            throw new Error("El seguimiento seleccionado no pertenece al paciente");
-          }
-          await tx.seguimiento.update({
-            where: { id: validatedData.seguimientoId },
-            data: {
-              estado: "REALIZADO",
-              fechaRealizada: new Date(),
-              citaId: validatedData.citaId,
-            },
-          });
-        }
-      });
-    }
-
-    await createAuditLog({
-      accion: existingConsulta ? "MODIFICAR" : "CREAR",
-      entidad: "Consulta",
-      entidadId: consultaId,
-      resumen: existingConsulta ? `Consulta modificada: ${consultaId}` : `Consulta creada: ${consultaId}`,
-      detalle: "Consulta guardada desde la atención de cita, incluyendo productos y servicios registrados.",
-      valoresAntes: existingConsulta,
-      valoresDespues: { ...validatedData, id: consultaId },
-      metadata: { citaId: validatedData.citaId, productos: validatedData.productos ?? [] },
-    });
-
-    // Obtener la consulta actualizada
-    const consulta = await getConsultaById(consultaId);
-
-    revalidatePath("/citas");
-    revalidatePath(`/citas/${validatedData.citaId}/consulta`);
+/** Pantallas de otros módulos que cambian al guardar una consulta. */
+function actualizarPantallas(citaId: string, pacienteId: string, planId: string | null) {
+  revalidatePath("/citas");
+  revalidatePath(`/citas/${citaId}/consulta`);
+  revalidatePath("/inventario");
+  revalidatePath(`/pacientes/${pacienteId}/perfil`);
+  if (planId) {
     revalidatePath("/planes-tratamiento");
-
-    return { success: true, data: consulta! };
-  } catch (error) {
-    console.error("Error al guardar consulta:", error);
-    if (error instanceof Error) {
-      return { success: false, error: error.message };
-    }
-    return { success: false, error: "Error desconocido al guardar consulta" };
+    revalidatePath(`/planes-tratamiento/${planId}`);
   }
 }
 
-export async function finalizarConsulta(
-  data: Consulta
-): Promise<
-  | { success: true; data: { consultaId: string; ordenId: string } }
-  | { success: false; error: string }
-> {
+/** Guarda la consulta para seguir después. No genera cobro. */
+export async function upsertConsulta(data: Consulta): Promise<{ success: true; data: Consulta } | { success: false; error: string }> {
   try {
-  await requirePermission("editar_citas", "crear_citas");
-    const validatedData = ConsultaSchema.parse(data);
-    const { tenantId } = await getTenantContext();
-    const cita = await prisma.cita.findFirst({
-      where: await tenantWhere<Prisma.CitaWhereInput>({ id: validatedData.citaId }),
-      select: { id: true, pacienteId: true },
+    await requirePermission("editar_citas", "crear_citas");
+    const datos = ConsultaSchema.parse(data);
+    const { consultaId, previa, pacienteId, planTratamientoId } = await prisma.$transaction((tx) => guardarConsultaEnTx(tx, datos, false));
+
+    await createAuditLog({
+      accion: previa ? "MODIFICAR" : "CREAR",
+      entidad: "Consulta",
+      entidadId: consultaId,
+      resumen: `Consulta ${previa ? "modificada" : "creada"}: ${consultaId}`,
+      detalle: "Consulta guardada desde la atención de cita, incluyendo productos y servicios registrados.",
+      valoresAntes: previa,
+      valoresDespues: { ...datos, id: consultaId },
+      metadata: { citaId: datos.citaId, productos: datos.productos ?? [] },
     });
 
-    if (!cita) {
-      return { success: false, error: "La cita no existe" };
-    }
+    actualizarPantallas(datos.citaId, pacienteId, planTratamientoId);
+    const consulta = await getConsultaById(consultaId);
+    return { success: true, data: consulta ?? { ...datos, id: consultaId } };
+  } catch (error) {
+    console.error("Error al guardar consulta:", error);
+    return { success: false, error: error instanceof Error ? error.message : "Error desconocido al guardar consulta" };
+  }
+}
 
-    let consultaId = validatedData.id;
-
-    const serviciosTotal =
-      validatedData.servicios?.reduce(
-        (acc, servicio) => acc + servicio.precioAplicado * servicio.cantidad,
-        0
-      ) ?? 0;
-
-    const descuentoPorcentaje = Math.min(Math.max(Number(validatedData.descuento ?? 0), 0), 100);
-    let totalPromocion: number | null = null;
-    if (validatedData.promocionId) {
-      const promocion = await prisma.promocion.findFirst({
-        where: await tenantWhere<Prisma.PromocionWhereInput>({
-          id: validatedData.promocionId,
-          activo: true,
-        }),
-        select: { precioPromocional: true },
-      });
-      if (!promocion) {
-        return { success: false, error: "La promoción seleccionada no existe o no está disponible" };
-      }
-      totalPromocion = Number(promocion.precioPromocional);
-    }
+/** Guarda la consulta y genera su orden de cobro. */
+export async function finalizarConsulta(
+  data: Consulta
+): Promise<{ success: true; data: { consultaId: string; ordenId: string } } | { success: false; error: string }> {
+  try {
+    await requirePermission("editar_citas", "crear_citas");
+    const datos = ConsultaSchema.parse(data);
 
     const result = await prisma.$transaction(async (tx) => {
-      const totalProductosVenta = await calcularTotalProductosVenta(tx, validatedData.productos ?? []);
-      const baseTotal = (totalPromocion ?? serviciosTotal) + totalProductosVenta;
-      const descuentoMonto = baseTotal * (descuentoPorcentaje / 100);
-      const totalCalculado = Math.max(baseTotal - descuentoMonto, 0);
+      const guardada = await guardarConsultaEnTx(tx, datos, true);
+      const { tenantId } = guardada;
+      const financiamientoId = datos.financiamientoId || null;
+      const referencia = `Consulta #${guardada.consultaId.slice(0, 8)}`;
+      let monto = guardada.total;
+      let concepto = `${referencia} - ${datos.promocionId ? "Promoción" : "Servicios"}`;
 
-      let productosExistentes: { productoId: string; cantidad: number }[] = [];
-      if (consultaId) {
-        productosExistentes = await tx.consultaProducto.findMany({
-          where: { consultaId },
-          select: { productoId: true, cantidad: true },
-        });
-        await tx.consulta.update({
-          where: { id: consultaId },
-          data: {
-            fechaConsulta: validatedData.fechaConsulta ?? null,
-            diagnostico: validatedData.diagnostico,
-            notas: validatedData.notas,
-            observacionesClinicas: validatedData.observacionesClinicas,
-            piezasTratadas: JSON.stringify(validatedData.piezasTratadas ?? []),
-            odontogramaDetalle: JSON.stringify(validatedData.odontogramaDetalle ?? []),
-            seguimientoId: validatedData.seguimientoId ?? null,
-            financiamientoId: validatedData.financiamientoId ?? null,
-            promocionId: validatedData.promocionId ?? null,
-            total: totalCalculado,
-            descuento: descuentoPorcentaje,
-          },
-        });
-        await tx.consultaServicio.deleteMany({ where: { consultaId } });
-        await tx.consultaProducto.deleteMany({ where: { consultaId } });
-      } else {
-        consultaId = randomUUID();
-        await tx.consulta.create({
-          data: await withTenantData({
-            id: consultaId,
-            citaId: validatedData.citaId,
-            fechaConsulta: validatedData.fechaConsulta ?? null,
-            diagnostico: validatedData.diagnostico,
-            notas: validatedData.notas,
-            observacionesClinicas: validatedData.observacionesClinicas,
-            piezasTratadas: JSON.stringify(validatedData.piezasTratadas ?? []),
-            odontogramaDetalle: JSON.stringify(validatedData.odontogramaDetalle ?? []),
-            seguimientoId: validatedData.seguimientoId ?? null,
-            financiamientoId: validatedData.financiamientoId ?? null,
-            promocionId: validatedData.promocionId ?? null,
-            total: totalCalculado,
-            descuento: descuentoPorcentaje,
-          }),
-        });
-      }
-
-      if (validatedData.servicios?.length) {
-        await tx.consultaServicio.createMany({
-          data: validatedData.servicios.map((servicio) => ({
-            id: randomUUID(),
-            tenantId,
-            consultaId: consultaId!,
-            servicioId: servicio.servicioId,
-            precioAplicado: servicio.precioAplicado,
-            cantidad: servicio.cantidad,
-          })),
-        });
-      }
-      if (validatedData.productos?.length) {
-        const productosDB = await tx.producto.findMany({
-          where: { id: { in: validatedData.productos.map((p) => p.productoId) } },
-          select: { id: true, tipo: true, precioVenta: true },
-        });
-        const precioProductoMap = new Map(productosDB.map((p) => [p.id, p]));
-        await tx.consultaProducto.createMany({
-          data: validatedData.productos.map((producto) => ({
-            id: randomUUID(),
-            tenantId,
-            consultaId: consultaId!,
-            productoId: producto.productoId,
-            cantidad: producto.cantidad,
-            precioUnitarioAplicado:
-              precioProductoMap.get(producto.productoId)?.tipo === "VENTA"
-                ? Number(precioProductoMap.get(producto.productoId)?.precioVenta ?? 0)
-                : 0,
-          })),
-        });
-      }
-
-      await ajustarStockProductosConsulta(
-        tx,
-        tenantId,
-        consultaId!,
-        productosExistentes,
-        validatedData.productos ?? []
-      );
-
-      await tx.cita.update({
-        where: { id: validatedData.citaId },
-        data: { estado: "atendida" },
-      });
-
-      let planTratamientoId: string | null = null;
-      if (validatedData.seguimientoId) {
-        const seguimiento = await tx.seguimiento.findUnique({
-          where: { id: validatedData.seguimientoId },
-          include: { etapa: true },
-        });
-        if (!seguimiento || seguimiento.pacienteId !== cita.pacienteId) {
-          throw new Error("El seguimiento seleccionado no pertenece al paciente");
-        }
-        await tx.seguimiento.update({
-          where: { id: validatedData.seguimientoId },
-          data: {
-            estado: "REALIZADO",
-            fechaRealizada: new Date(),
-            citaId: validatedData.citaId,
-          },
-        });
-        planTratamientoId = seguimiento.etapa.planId;
-
-        const pendientes = await tx.seguimiento.count({
-          where: {
-            tenantId,
-            etapa: { planId: planTratamientoId },
-            estado: "PENDIENTE",
-          },
-        });
-
-        if (pendientes === 0) {
-          await tx.planTratamiento.update({
-            where: { id: planTratamientoId },
-            data: { estado: "COMPLETADO", fechaFin: new Date() },
-          });
-        }
-      }
-
-      const financiamientoId: string | null = validatedData.financiamientoId ?? null;
-      let cuotaSeleccionada: { id: string; numero: number; monto: number } | null = null;
       if (financiamientoId) {
-        const financiamiento = await tx.financiamiento.findUnique({
-          where: { id: financiamientoId },
-          select: { pacienteId: true },
-        });
-        if (!financiamiento || financiamiento.pacienteId !== cita.pacienteId) {
-          throw new Error("El financiamiento seleccionado no pertenece al paciente");
-        }
-        const cuota = await tx.cuotaFinanciamiento.findFirst({
-          where: { financiamientoId, pagada: false },
-          orderBy: { numero: "asc" },
-        });
-        if (!cuota) {
-          throw new Error("El financiamiento no tiene cuotas pendientes");
-        }
-        cuotaSeleccionada = { id: cuota.id, numero: cuota.numero, monto: Number(cuota.monto) };
-      } else if (totalCalculado <= 0) {
+        const [cuotas, ordenes] = await Promise.all([
+          tx.cuotaFinanciamiento.findMany({ where: { financiamientoId, tenantId, pagada: false }, select: { numero: true, monto: true } }),
+          tx.ordenDeCobro.findMany({ where: { financiamientoId, tenantId, estado: "PENDIENTE" }, select: { monto: true } }),
+        ]);
+        if (!cuotas.length) throw new Error("El financiamiento no tiene cuotas pendientes");
+        const [cuota] = cuotasSinOrden(cuotas, ordenes);
+        if (!cuota) throw new Error("Las cuotas pendientes de este financiamiento ya tienen una orden de cobro. Búscala en Cobros.");
+        monto = Number(cuota.monto);
+        concepto = `${referencia} - Cuota ${cuota.numero}`;
+      } else if (monto <= 0) {
         throw new Error("Debe registrar servicios con monto válido");
       }
 
-      const montoTotal = financiamientoId
-        ? cuotaSeleccionada?.monto ?? 0
-        : totalCalculado;
-
       const orden = await tx.ordenDeCobro.create({
-        data: await withTenantData({
+        data: {
           id: randomUUID(),
-          pacienteId: cita.pacienteId,
-          planTratamientoId,
+          tenantId,
+          pacienteId: guardada.pacienteId,
+          planTratamientoId: guardada.planTratamientoId,
           financiamientoId,
-          consultaId: consultaId!,
-          monto: montoTotal,
-          concepto: financiamientoId
-            ? `Consulta #${consultaId!.slice(0, 8)} - Cuota ${cuotaSeleccionada?.numero ?? "pendiente"}`
-            : `Consulta #${consultaId!.slice(0, 8)} - ${validatedData.promocionId ? "Promoción" : "Servicios"}`,
+          consultaId: guardada.consultaId,
+          monto,
+          concepto,
           estado: "PENDIENTE",
-        }),
+        },
       });
-
-      return { consultaId: consultaId!, ordenId: orden.id, planTratamientoId };
+      return { ...guardada, ordenId: orden.id };
     });
 
     await createAuditLog({
-      accion: validatedData.id ? "MODIFICAR" : "CREAR",
+      accion: result.previa ? "MODIFICAR" : "CREAR",
       entidad: "Consulta",
       entidadId: result.consultaId,
       resumen: `Consulta finalizada: ${result.consultaId}`,
       detalle: "Consulta finalizada y orden de cobro generada.",
-      valoresDespues: { ...validatedData, id: result.consultaId },
-      metadata: { citaId: validatedData.citaId, ordenId: result.ordenId, productos: validatedData.productos ?? [] },
+      valoresAntes: result.previa,
+      valoresDespues: { ...datos, id: result.consultaId },
+      metadata: { citaId: datos.citaId, ordenId: result.ordenId, productos: datos.productos ?? [] },
     });
 
-    revalidatePath("/citas");
-    revalidatePath(`/citas/${validatedData.citaId}/consulta`);
-    revalidatePath("/ordenes-cobro");
-    revalidatePath(`/pacientes/${cita.pacienteId}/perfil`);
-    if (result.planTratamientoId) {
-      revalidatePath("/planes-tratamiento");
-      revalidatePath(`/planes-tratamiento/${result.planTratamientoId}`);
-    }
-
+    actualizarPantallas(datos.citaId, result.pacienteId, result.planTratamientoId);
+    revalidatePath("/pagos");
     return { success: true, data: { consultaId: result.consultaId, ordenId: result.ordenId } };
   } catch (error) {
     console.error("Error al finalizar consulta:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Error al finalizar consulta",
-    };
+    return { success: false, error: error instanceof Error ? error.message : "Error al finalizar consulta" };
   }
 }
 
@@ -959,6 +624,17 @@ export async function getCitaParaConsulta(citaId: string) {
     console.error(`Error al obtener cita ${citaId}:`, error);
     return null;
   }
+}
+
+/** Orden de cobro vigente de una consulta. Las anuladas no cuentan: después de anular se puede volver a cobrar. */
+export async function getOrdenActivaConsulta(consultaId: string): Promise<{ id: string; monto: number; estado: "PENDIENTE" | "PAGADA" } | null> {
+  const orden = await prisma.ordenDeCobro.findFirst({
+    where: await tenantWhere<Prisma.OrdenDeCobroWhereInput>({ consultaId, estado: { in: ["PENDIENTE", "PAGADA"] } }),
+    select: { id: true, monto: true, estado: true },
+    orderBy: { fechaEmision: "desc" },
+  });
+  if (!orden) return null;
+  return { id: orden.id, monto: Number(orden.monto), estado: orden.estado === "PAGADA" ? "PAGADA" : "PENDIENTE" };
 }
 
 export async function getArchivosConsulta(consultaId: string) {

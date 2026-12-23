@@ -1,53 +1,28 @@
-/* eslint-disable react-hooks/exhaustive-deps */
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
-import { differenceInYears, format } from "date-fns";
+import { differenceInYears, format, isToday } from "date-fns";
 import { es } from "date-fns/locale";
-import {
-  Calendar,
-  ChevronDown,
-  ChevronUp,
-  FileText,
-  Loader2,
-  Plus,
-  Stethoscope,
-  Trash2,
-  User,
-} from "lucide-react";
+import { ArrowLeft, Paperclip, Plus } from "lucide-react";
 
-import { CurrencySymbol, Money } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from "@/components/ui/field";
-import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 
-import { ConsultaSchema, Consulta } from "../schema";
-import { finalizarConsulta, upsertConsulta } from "../actions";
+import { ConsultaSchema, type Consulta } from "../schema";
+import { eliminarArchivoConsulta, finalizarConsulta, registrarArchivoConsulta, upsertConsulta } from "../actions";
+import { AdjuntosConsulta, subirArchivoConsulta, type ArchivoConsulta } from "./AdjuntosConsulta";
+import { CuentaConsulta, type OrdenActiva } from "./CuentaConsulta";
 import { OdontogramaSelector } from "./OdontogramaSelector";
-import { ArchivoUploader } from "@/components/archivo-uploader";
-import { eliminarArchivoConsulta, registrarArchivoConsulta } from "../actions";
+
+/** Largo de la columna `diagnostico`. Con más texto, la base de datos rechaza la consulta completa. */
+const DIAGNOSTICO_MAX = 255;
 
 interface CitaData {
   id: string;
@@ -67,18 +42,12 @@ interface CitaData {
   } | null;
   medico: {
     idEmpleado: string;
-    empleado?: {
-      nombre: string;
-      apellido: string;
-    } | null;
+    empleado?: { nombre: string; apellido: string } | null;
   } | null;
-  consultorio: {
-    id: string;
-    nombre: string;
-  } | null;
+  consultorio: { id: string; nombre: string } | null;
 }
 
-interface ConsultaFormProps {
+export interface ConsultaFormProps {
   cita: CitaData;
   consulta: Consulta | null;
   servicios: { id: string; nombre: string; precioBase: number }[];
@@ -90,19 +59,13 @@ interface ConsultaFormProps {
     servicioNombre?: string;
     fechaProgramada: Date;
     citaId?: string | null;
-    servicios?: {
-      servicioId: string;
-      precioAplicado: number;
-      cantidad: number;
-      servicioNombre?: string;
-    }[];
+    servicios?: { servicioId: string; precioAplicado: number; cantidad: number; servicioNombre?: string }[];
   }[];
   financiamientos: {
     id: string;
     pacienteId: string;
     cuotasLista?: { id: string; numero: number; monto: number; pagada: boolean }[];
   }[];
-  archivosConsulta: { id: string; nombre: string; key: string; mimeType: string | null; size: number | null; createAt: Date }[];
   promociones: {
     id: string;
     nombre: string;
@@ -110,7 +73,45 @@ interface ConsultaFormProps {
     precioPromocional: number;
     servicios: { servicioId: string; cantidad: number; precioAplicado: number | null; servicioNombre: string }[];
   }[];
+  archivosConsulta: ArchivoConsulta[];
+  /** Orden de cobro vigente de esta consulta, si ya se finalizó. */
+  orden: OrdenActiva | null;
+  /** Quien no puede ver cobros termina la consulta y vuelve a la agenda. */
+  puedeCobrar: boolean;
 }
+
+/** Una consulta nueva arranca con los servicios de la etapa del plan que está ligada a la cita. */
+function valoresIniciales({ cita, consulta, seguimientos }: Pick<ConsultaFormProps, "cita" | "consulta" | "seguimientos">): Consulta {
+  const etapa = consulta ? undefined : seguimientos.find((item) => item.citaId === cita.id);
+  return {
+    id: consulta?.id || undefined,
+    citaId: cita.id,
+    fechaConsulta: consulta?.fechaConsulta ?? new Date(cita.fechaHora),
+    diagnostico: consulta?.diagnostico || "",
+    notas: consulta?.notas || "",
+    observacionesClinicas: consulta?.observacionesClinicas || "",
+    piezasTratadas: consulta?.piezasTratadas ?? [],
+    odontogramaDetalle: consulta?.odontogramaDetalle ?? [],
+    servicios:
+      consulta?.servicios ??
+      etapa?.servicios?.map(({ servicioId, precioAplicado, cantidad, servicioNombre }) => ({ servicioId, precioAplicado, cantidad, servicioNombre })) ??
+      [],
+    productos: consulta?.productos ?? [],
+    seguimientoId: consulta?.seguimientoId ?? etapa?.id ?? null,
+    financiamientoId: consulta?.financiamientoId ?? null,
+    promocionId: consulta?.promocionId ?? null,
+    descuento: consulta?.descuento ?? 0,
+  };
+}
+
+const primerError = (errors: FieldErrors): string | undefined => {
+  for (const value of Object.values(errors)) {
+    if (!value || typeof value !== "object") continue;
+    if ("message" in value && typeof value.message === "string") return value.message;
+    const nested = primerError(value as FieldErrors);
+    if (nested) return nested;
+  }
+};
 
 export function ConsultaForm({
   cita,
@@ -121,1078 +122,332 @@ export function ConsultaForm({
   financiamientos,
   promociones,
   archivosConsulta,
+  orden,
+  puedeCobrar,
 }: ConsultaFormProps) {
   const router = useRouter();
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const id = useId();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<"guardar" | "finalizar" | null>(null);
+  const [subiendo, setSubiendo] = useState(false);
+  const [consultaId, setConsultaId] = useState(consulta?.id);
+  const [archivos, setArchivos] = useState(archivosConsulta);
+  const [pendientes, setPendientes] = useState<File[]>([]);
+  const [verObservaciones, setVerObservaciones] = useState(Boolean(consulta?.observacionesClinicas));
+  const [verNotas, setVerNotas] = useState(Boolean(consulta?.notas));
+  const [verFecha, setVerFecha] = useState(false);
 
   const form = useForm<Consulta>({
     resolver: zodResolver(ConsultaSchema),
-    defaultValues: {
-      id: consulta?.id || undefined,
-      citaId: cita.id,
-      fechaConsulta: consulta?.fechaConsulta ?? new Date(cita.fechaHora),
-      diagnostico: consulta?.diagnostico || "",
-      notas: consulta?.notas || "",
-      observacionesClinicas: consulta?.observacionesClinicas || "",
-      piezasTratadas: consulta?.piezasTratadas ?? [],
-      odontogramaDetalle: consulta?.odontogramaDetalle ?? [],
-      servicios: consulta?.servicios ?? [],
-      productos: consulta?.productos ?? [],
-      seguimientoId: consulta?.seguimientoId ?? null,
-      financiamientoId: consulta?.financiamientoId ?? null,
-      promocionId: consulta?.promocionId ?? null,
-      descuento: consulta?.descuento ?? 0,
-    },
+    defaultValues: valoresIniciales({ cita, consulta, seguimientos }),
   });
-
-  const { fields: serviciosFields, append: appendServicio, remove: removeServicio } =
-    useFieldArray({
-      control: form.control,
-      name: "servicios",
-    });
-
-  const { fields: productosFields, append: appendProducto, remove: removeProducto } =
-    useFieldArray({
-      control: form.control,
-      name: "productos",
-    });
-
-  const serviciosWatch = useWatch({ control: form.control, name: "servicios" }) ?? [];
-  const productosWatch = useWatch({ control: form.control, name: "productos" }) ?? [];
-
-  const getCantidadProductoSolicitada = useCallback(
-    (productoId: string, currentIndex: number) =>
-      productosWatch.reduce((acc, producto, index) => {
-        if (index === currentIndex) return acc;
-        if (producto.productoId !== productoId) return acc;
-        return acc + (producto.cantidad || 0);
-      }, 0),
-    [productosWatch]
-  );
-  const seguimientoId = useWatch({ control: form.control, name: "seguimientoId" });
-  const financiamientoId = useWatch({ control: form.control, name: "financiamientoId" });
-  const promocionId = useWatch({ control: form.control, name: "promocionId" });
-  const descuentoPorcentaje = useWatch({ control: form.control, name: "descuento" }) ?? 0;
   const odontogramaDetalle = useWatch({ control: form.control, name: "odontogramaDetalle" }) ?? [];
-  const [usarOdontograma, setUsarOdontograma] = useState(
-    (consulta?.piezasTratadas?.length ?? 0) > 0 || (consulta?.odontogramaDetalle?.length ?? 0) > 0
-  );
-  const [mostrarProductos, setMostrarProductos] = useState(
-    (consulta?.productos?.length ?? 0) > 0
-  );
+  const diagnostico = useWatch({ control: form.control, name: "diagnostico" }) ?? "";
+  const fechaConsulta = useWatch({ control: form.control, name: "fechaConsulta" });
 
-  const totalServicios = useMemo(
-    () =>
-      serviciosWatch.reduce(
-        (acc, item) => acc + (item.precioAplicado || 0) * (item.cantidad || 0),
-        0
-      ),
-    [serviciosWatch]
-  );
-  const totalProductosVenta = useMemo(
-    () =>
-      productosWatch.reduce((acc, item) => {
-        const producto = productos.find((p) => p.id === item.productoId);
-        if (!producto || producto.tipo !== "VENTA") return acc;
-        return acc + (producto.precioVenta ?? 0) * (item.cantidad || 0);
-      }, 0),
-    [productosWatch, productos]
-  );
-
-  const financiamientoSeleccionado = useMemo(() => {
-    if (!financiamientoId) return null;
-    return financiamientos.find((fin) => fin.id === financiamientoId) ?? null;
-  }, [financiamientoId, financiamientos]);
-
-  const cuotaPendiente = useMemo(() => {
-    if (!financiamientoSeleccionado?.cuotasLista?.length) return null;
-    return financiamientoSeleccionado.cuotasLista.find((cuota) => !cuota.pagada) ?? null;
-  }, [financiamientoSeleccionado]);
-
-  const promocionSeleccionada = useMemo(() => {
-    if (!promocionId) return null;
-    return promociones.find((promo) => promo.id === promocionId) ?? null;
-  }, [promocionId, promociones]);
-
-  const subtotalConsulta = financiamientoSeleccionado
-    ? cuotaPendiente?.monto ?? 0
-      : promocionSeleccionada
-      ? promocionSeleccionada.precioPromocional
-      : totalServicios + totalProductosVenta;
-
-  const descuentoMonto = subtotalConsulta * (Number(descuentoPorcentaje || 0) / 100);
-  const totalConsulta = Math.max(subtotalConsulta - descuentoMonto, 0);
-
-  const hasServiciosPlan = Boolean(seguimientoId);
-
-  const seguimientoSeleccionado = useMemo(() => {
-    if (!seguimientoId) return null;
-    return seguimientos.find((s) => s.id === seguimientoId) ?? null;
-  }, [seguimientoId, seguimientos]);
-
-  const seguimientosPorPlan = useMemo(() => {
-    const grouped = new Map<
-      string,
-      {
-        planNombre: string;
-        seguimientos: typeof seguimientos;
-      }
-    >();
-
-    seguimientos.forEach((seguimiento) => {
-      const planNombre = seguimiento.planNombre || "Plan sin nombre";
-      if (!grouped.has(planNombre)) {
-        grouped.set(planNombre, {
-          planNombre,
-          seguimientos: [],
-        });
-      }
-
-      grouped.get(planNombre)?.seguimientos.push(seguimiento);
-    });
-
-    return Array.from(grouped.values()).map((plan) => ({
-      ...plan,
-      seguimientos: [...plan.seguimientos].sort(
-        (a, b) => a.fechaProgramada.getTime() - b.fechaProgramada.getTime()
-      ),
-    }));
-  }, [seguimientos]);
-
-  const [planSeleccionado, setPlanSeleccionado] = useState<string>("none");
-
-  const etapasPlanSeleccionado = useMemo(() => {
-    if (planSeleccionado === "none") return [];
-
-    return (
-      seguimientosPorPlan.find((plan) => plan.planNombre === planSeleccionado)?.seguimientos ?? []
-    );
-  }, [planSeleccionado, seguimientosPorPlan]);
-  const hasSeguimientos = seguimientosPorPlan.length > 0;
-  const hasPromociones = promociones.length > 0;
-  const hasFinanciamientos = financiamientos.length > 0;
-  const hasOpcionesAvanzadas = hasSeguimientos || hasPromociones || hasFinanciamientos;
-  const [mostrarOpcionesAvanzadas, setMostrarOpcionesAvanzadas] = useState(
-    Boolean(
-      consulta?.seguimientoId ||
-        consulta?.promocionId ||
-        consulta?.financiamientoId ||
-        (consulta?.descuento ?? 0) > 0
-    )
-  );
-
-  const applySeguimientoServicios = useCallback(
-    (seguimientoId: string | null) => {
-      if (!seguimientoId) return;
-      const seguimiento = seguimientos.find((s) => s.id === seguimientoId);
-      if (!seguimiento?.servicios?.length) return;
-
-      const serviciosPlan = seguimiento.servicios.map((servicio) => ({
-        servicioId: servicio.servicioId,
-        precioAplicado: servicio.precioAplicado,
-        cantidad: servicio.cantidad,
-        servicioNombre: servicio.servicioNombre,
-      }));
-
-      const serviciosActuales = form.getValues("servicios") ?? [];
-      const extras = serviciosActuales.filter(
-        (servicio) => !serviciosPlan.some((plan) => plan.servicioId === servicio.servicioId)
-      );
-
-      form.setValue("servicios", [...serviciosPlan, ...extras], {
-        shouldDirty: true,
-        shouldValidate: true,
-      });
-    },
-    [form, seguimientos]
-  );
-
-  const initializedRef = useRef(false);
-
+  // Cerrar la pestaña no debe borrar una consulta a medio escribir.
+  const { isDirty } = form.formState;
+  const sinGuardar = (isDirty || pendientes.length > 0) && !busy;
   useEffect(() => {
-    if (initializedRef.current) return;
-    if (consulta?.id) {
-      initializedRef.current = true;
+    if (!sinGuardar) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [sinGuardar]);
+
+  /** Sube uno por uno y devuelve los que fallaron, para que se puedan reintentar. */
+  const subir = async (files: File[], ownerId: string) => {
+    const fallidos: File[] = [];
+    let motivo = "";
+    for (const file of files) {
+      try {
+        const { nombre, key } = await subirArchivoConsulta(file);
+        const result = await registrarArchivoConsulta({ ownerId, nombre, key, mimeType: file.type, size: file.size });
+        if (!result.success) throw new Error(result.error);
+        setArchivos((prev) => [result.archivo, ...prev]);
+      } catch (error) {
+        fallidos.push(file);
+        motivo = error instanceof Error ? error.message : "";
+      }
+    }
+    return { fallidos, motivo };
+  };
+
+  const elegirArchivos = async (files: File[]) => {
+    if (!files.length) return;
+    if (!consultaId) {
+      setPendientes((prev) => [...prev, ...files]);
       return;
     }
-    const seguimientoCita = seguimientos.find((s) => s.citaId === cita.id);
-    if (seguimientoCita) {
-      form.setValue("seguimientoId", seguimientoCita.id);
-      applySeguimientoServicios(seguimientoCita.id);
-    }
-    initializedRef.current = true;
-  }, [applySeguimientoServicios, cita.id, consulta?.id, form, seguimientos]);
+    setSubiendo(true);
+    setPendientes((prev) => [...prev, ...files]);
+    const { fallidos, motivo } = await subir(files, consultaId);
+    setPendientes((prev) => prev.filter((file) => !files.includes(file) || fallidos.includes(file)));
+    setSubiendo(false);
+    if (fallidos.length) toast.error("No se pudo subir el archivo", { description: motivo });
+  };
 
-  useEffect(() => {
-    if (!seguimientoSeleccionado) {
-      setPlanSeleccionado("none");
-      return;
-    }
+  const eliminarArchivo = async (archivo: ArchivoConsulta) => {
+    if (!window.confirm(`¿Eliminar "${archivo.nombre}"? No se puede recuperar.`)) return;
+    const result = await eliminarArchivoConsulta(archivo.id);
+    if (result.success) setArchivos((prev) => prev.filter((item) => item.id !== archivo.id));
+    else toast.error(result.error);
+  };
 
-    setPlanSeleccionado(seguimientoSeleccionado.planNombre || "Plan sin nombre");
-  }, [seguimientoSeleccionado]);
-
-
-  useEffect(() => {
-    if (!promocionSeleccionada) return;
-
-    const serviciosPromo = promocionSeleccionada.servicios.map((servicio) => {
-      const base = servicios.find((s) => s.id === servicio.servicioId);
-      return {
-        servicioId: servicio.servicioId,
-        cantidad: servicio.cantidad || 1,
-        precioAplicado: servicio.precioAplicado ?? base?.precioBase ?? 0,
-        servicioNombre: servicio.servicioNombre,
-      };
-    });
-
-    form.setValue("servicios", serviciosPromo, {
-      shouldDirty: true,
-      shouldValidate: true,
-    });
-  }, [form, promocionSeleccionada, servicios]);
-
-  const onSubmit = async (data: Consulta) => {
-    setIsSubmitting(true);
-
+  const terminar = async (accion: "guardar" | "finalizar", data: Consulta) => {
+    setBusy(accion);
     try {
-      const result = await upsertConsulta(data);
-
-      if (result.success) {
-        toast.success("Consulta guardada", {
-          description: "La consulta se ha guardado correctamente.",
-        });
-        router.push("/citas");
-        router.refresh();
+      let guardadaId: string;
+      let destino = "/citas";
+      if (accion === "finalizar") {
+        const result = await finalizarConsulta({ ...data, id: consultaId });
+        if (!result.success) {
+          toast.error("No se pudo finalizar la consulta", { description: result.error });
+          return;
+        }
+        guardadaId = result.data.consultaId;
+        // El cobro se abre en la orden recién creada, listo para registrar el pago.
+        if (puedeCobrar) destino = `/pagos?orden=${result.data.ordenId}`;
       } else {
-        toast.error("Error al guardar", {
-          description: result.error || "No se pudo guardar la consulta.",
-        });
+        const result = await upsertConsulta({ ...data, id: consultaId });
+        if (!result.success) {
+          toast.error("No se pudo guardar la consulta", { description: result.error });
+          return;
+        }
+        guardadaId = result.data.id ?? data.id ?? "";
       }
+
+      toast.success(accion === "finalizar" ? "Consulta finalizada y orden de cobro creada" : "Consulta guardada");
+      setConsultaId(guardadaId);
+      form.reset({ ...data, id: guardadaId });
+
+      if (pendientes.length) {
+        const { fallidos, motivo } = await subir(pendientes, guardadaId);
+        setPendientes(fallidos);
+        if (fallidos.length) {
+          // La consulta ya quedó guardada. Se permanece aquí para no perder los archivos elegidos.
+          toast.error(`La consulta se guardó, pero ${fallidos.length === 1 ? "un archivo no se subió" : `${fallidos.length} archivos no se subieron`}`, {
+            description: `${motivo} Guarda otra vez para reintentar.`.trim(),
+            duration: 12000,
+          });
+          router.refresh();
+          return;
+        }
+      }
+
+      router.push(destino);
+      router.refresh();
     } catch {
-      toast.error("Error", {
-        description: "Ocurrio un error inesperado.",
-      });
+      toast.error("Ocurrió un error inesperado", { description: "Revisa tu conexión e intenta de nuevo." });
     } finally {
-      setIsSubmitting(false);
+      setBusy(null);
     }
   };
 
-  const onFinalize = async (data: Consulta) => {
-    setIsSubmitting(true);
-    try {
-      const result = await finalizarConsulta(data);
-      if (result.success) {
-        toast.success("Consulta finalizada y orden de cobro generada");
-        router.push("/ordenes-cobro");
-        router.refresh();
-      } else {
-        toast.error("No se pudo finalizar la consulta", {
-          description: result.error,
-        });
-      }
-    } catch {
-      toast.error("Error al finalizar consulta");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+  const enviar = (accion: "guardar" | "finalizar") =>
+    form.handleSubmit(
+      (data) => terminar(accion, data),
+      (errors) => toast.error("Falta corregir un dato", { description: primerError(errors) }),
+    )();
 
-  const calcularEdad = (fechaNacimiento: Date | null | undefined) => {
-    if (!fechaNacimiento) return null;
-    return differenceInYears(new Date(), new Date(fechaNacimiento));
-  };
+  const { paciente, medico, consultorio } = cita;
+  const fechaCita = new Date(cita.fechaHora);
+  const edad = paciente?.fechaNacimiento ? `${differenceInYears(new Date(), new Date(paciente.fechaNacimiento))} años` : null;
+  const datosPaciente = [edad, paciente?.genero, paciente?.identidad, paciente?.telefono].filter(Boolean).join(" · ");
+  const lugar = [medico?.empleado ? `${medico.empleado.nombre} ${medico.empleado.apellido}` : null, consultorio?.nombre].filter(Boolean).join(", ");
+  const ocupado = busy !== null || subiendo;
 
   return (
-    <div className="space-y-6">
-      {consulta?.id ? (
-        <ArchivoUploader
-          title="Archivos de la consulta"
-          folder="consultas"
-          ownerId={consulta.id}
-          initialArchivos={archivosConsulta}
-          onRegister={registrarArchivoConsulta}
-          onDelete={eliminarArchivoConsulta}
-        />
-      ) : (
-        <Card><CardContent className="pt-6 text-sm text-muted-foreground">Guarde la consulta una vez para habilitar la carga de archivos.</CardContent></Card>
-      )}
-
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <User className="h-4 w-4" />
-              Paciente
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div>
-              <p className="font-medium">
-                {cita.paciente?.nombre} {cita.paciente?.apellido}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {cita.paciente?.identidad}
-              </p>
-            </div>
-            {cita.paciente?.fechaNacimiento && (
-              <p className="text-sm">
-                <span className="text-muted-foreground">Edad:</span>{" "}
-                {calcularEdad(cita.paciente.fechaNacimiento)} anios
-              </p>
-            )}
-            {cita.paciente?.genero && (
-              <p className="text-sm">
-                <span className="text-muted-foreground">Genero:</span>{" "}
-                {cita.paciente.genero}
-              </p>
-            )}
-            {cita.paciente?.telefono && (
-              <p className="text-sm">
-                <span className="text-muted-foreground">Telefono:</span>{" "}
-                {cita.paciente.telefono}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Calendar className="h-4 w-4" />
-              Cita
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="flex items-center gap-2">
-              <Badge
-                variant={
-                  cita.estado === "atendida"
-                    ? "default"
-                    : cita.estado === "programada"
-                    ? "outline"
-                    : "destructive"
-                }
+    <div>
+      <header className="mb-4 flex flex-wrap items-start gap-x-4 gap-y-2">
+        <Button type="button" variant="outline" size="icon" className="mt-0.5 size-10 shrink-0" aria-label="Volver" onClick={() => router.back()}>
+          <ArrowLeft />
+        </Button>
+        <div className="min-w-0 flex-1 basis-60">
+          <div className="flex flex-wrap items-baseline gap-x-4">
+            <h1 data-no-auto-translate="true" className="font-[family-name:var(--font-landing)] text-2xl font-semibold leading-tight tracking-tight">
+              {paciente ? `${paciente.nombre} ${paciente.apellido}` : "Consulta"}
+            </h1>
+            {paciente ? (
+              <Link
+                href={`/pacientes/${paciente.id}/perfil`}
+                target="_blank"
+                className="rounded text-sm font-medium text-cyan-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-600 dark:text-cyan-300"
               >
-                {cita.estado.charAt(0).toUpperCase() + cita.estado.slice(1)}
-              </Badge>
-            </div>
+                Ver expediente
+              </Link>
+            ) : null}
+          </div>
+          <p className="text-sm text-muted-foreground">{datosPaciente}</p>
+          {cita.motivo ? (
             <p className="text-sm">
-              <span className="text-muted-foreground">Fecha:</span>{" "}
-              {format(new Date(cita.fechaHora), "PPP", { locale: es })}
+              <span className="text-muted-foreground">Viene por:</span> {cita.motivo}
             </p>
-            <p className="text-sm">
-              <span className="text-muted-foreground">Hora:</span>{" "}
-              {format(new Date(cita.fechaHora), "p", { locale: es })}
-            </p>
-            {cita.consultorio && (
-              <p className="text-sm">
-                <span className="text-muted-foreground">Consultorio:</span>{" "}
-                {cita.consultorio.nombre}
-              </p>
-            )}
-            {cita.motivo && (
-              <p className="text-sm">
-                <span className="text-muted-foreground">Motivo:</span>{" "}
-                {cita.motivo}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Stethoscope className="h-4 w-4" />
-              Medico
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="font-medium">
-              Dr. {cita.medico?.empleado?.nombre} {cita.medico?.empleado?.apellido}
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <Separator />
+          ) : null}
+        </div>
+        <div className="text-sm sm:text-right">
+          <p className="font-semibold">
+            {isToday(fechaCita) ? "Hoy" : format(fechaCita, "d 'de' MMMM yyyy", { locale: es })}, {format(fechaCita, "h:mm aaaa", { locale: es })}
+          </p>
+          <p className="text-muted-foreground">{lugar}</p>
+          {cita.estado !== "programada" ? <p className="capitalize text-muted-foreground">{cita.estado}</p> : null}
+        </div>
+      </header>
 
       <form
-        onSubmit={form.handleSubmit((data) => onSubmit(data))}
-        className="space-y-6"
+        onSubmit={(event) => event.preventDefault()}
+        className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]"
       >
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <FileText className="h-5 w-5" />
-              Servicios y Productos
-            </CardTitle>
-            <CardDescription>
-              Registre los servicios realizados y productos consumidos en la consulta.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <FieldLabel>Servicios realizados</FieldLabel>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    appendServicio({ servicioId: "", precioAplicado: 0, cantidad: 1 })
-                  }
-                >
-                  <Plus className="h-4 w-4 mr-1" />
-                  Agregar servicio
-                </Button>
-              </div>
-              {serviciosFields.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  Aún no hay servicios registrados en esta consulta.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {serviciosFields.map((field, index) => (
-                    <div
-                      key={field.id}
-                      className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-md border p-3"
-                    >
-                      <Controller
-                        name={`servicios.${index}.servicioId`}
-                        control={form.control}
-                        render={({ field: f }) => (
-                          <div className="space-y-2 md:col-span-2">
-                            <FieldLabel>Servicio</FieldLabel>
-                            <Select
-                              value={f.value}
-                              onValueChange={(value) => {
-                                f.onChange(value);
-                                const servicio = servicios.find((s) => s.id === value);
-                                if (servicio) {
-                                  form.setValue(
-                                    `servicios.${index}.precioAplicado`,
-                                    servicio.precioBase,
-                                    { shouldDirty: true, shouldValidate: true }
-                                  );
-                                  if (!form.getValues(`servicios.${index}.cantidad`)) {
-                                    form.setValue(`servicios.${index}.cantidad`, 1, {
-                                      shouldDirty: true,
-                                      shouldValidate: true,
-                                    });
-                                  }
-                                }
-                              }}
-                            >
-                              <SelectTrigger>
-                                <SelectValue placeholder="Selecciona un servicio" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {servicios.map((servicio) => (
-                                  <SelectItem key={servicio.id} value={servicio.id}>
-                                    {servicio.nombre}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        )}
-                      />
-                      <Controller
-                        name={`servicios.${index}.precioAplicado`}
-                        control={form.control}
-                        render={({ field: f }) => (
-                          <div className="space-y-2">
-                            <FieldLabel>Precio (<CurrencySymbol />)</FieldLabel>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              {...f}
-                              value={f.value ?? ""}
-                              onChange={(event) =>
-                                f.onChange(
-                                  event.target.value
-                                    ? parseFloat(event.target.value)
-                                    : 0
-                                )
-                              }
-                            />
-                          </div>
-                        )}
-                      />
-                      <Controller
-                        name={`servicios.${index}.cantidad`}
-                        control={form.control}
-                        render={({ field: f }) => (
-                          <div className="space-y-2">
-                            <FieldLabel>Cantidad</FieldLabel>
-                            <Input
-                              type="number"
-                              min="1"
-                              {...f}
-                              value={f.value ?? ""}
-                              onChange={(event) =>
-                                f.onChange(
-                                  event.target.value
-                                    ? parseInt(event.target.value, 10)
-                                    : 1
-                                )
-                              }
-                            />
-                          </div>
-                        )}
-                      />
-                      <div className="flex items-end justify-end md:col-span-3">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => removeServicio(index)}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <Controller
+            name="piezasTratadas"
+            control={form.control}
+            render={({ field }) => (
+              <OdontogramaSelector
+                value={field.value ?? []}
+                onChange={field.onChange}
+                detailValue={odontogramaDetalle}
+                onDetailChange={(next) => form.setValue("odontogramaDetalle", next, { shouldDirty: true, shouldValidate: true })}
+              />
+            )}
+          />
 
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <FieldLabel>Productos consumidos</FieldLabel>
-                <div className="flex items-center gap-2">
-                  {!mostrarProductos ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setMostrarProductos(true)}
-                    >
-                      Agregar productos
-                    </Button>
-                  ) : null}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setMostrarProductos(true);
-                      appendProducto({ productoId: "", cantidad: 1 });
-                    }}
-                  >
-                    <Plus className="h-4 w-4 mr-1" />
-                    Agregar producto
-                  </Button>
-                </div>
-              </div>
-              {!mostrarProductos ? (
-                <p className="text-sm text-muted-foreground">
-                  Oculto para agilizar la consulta. Actívelo solo si consumió inventario.
-                </p>
-              ) : productosFields.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  Aún no hay productos registrados en esta consulta.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {productosFields.map((field, index) => (
-                    <div
-                      key={field.id}
-                      className="grid grid-cols-1 md:grid-cols-4 gap-3 rounded-md border p-3"
-                    >
-                      <Controller
-                        name={`productos.${index}.productoId`}
-                        control={form.control}
-                        render={({ field: f }) => (
-                          <div className="space-y-2 md:col-span-2">
-                            <FieldLabel>Producto</FieldLabel>
-                            <Select value={f.value} onValueChange={f.onChange}>
-                              <SelectTrigger>
-                                <SelectValue placeholder="Selecciona un producto" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {productos.map((producto) => (
-                                  <SelectItem key={producto.id} value={producto.id}>
-                                    {producto.nombre} · Stock: {producto.stock}
-                                    {producto.tipo === "VENTA" ? <> · Venta <Money value={Number(producto.precioVenta ?? 0)} /></> : null}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        )}
-                      />
-                      <Controller
-                        name={`productos.${index}.cantidad`}
-                        control={form.control}
-                        render={({ field: f }) => (
-                          <div className="space-y-2">
-                            <FieldLabel>Cantidad</FieldLabel>
-                            <Input
-                              type="number"
-                              min="1"
-                              max={(() => {
-                                const selected = productos.find(
-                                  (producto) => producto.id === productosWatch[index]?.productoId
-                                );
-                                if (!selected) return undefined;
-                                const yaSolicitado = getCantidadProductoSolicitada(selected.id, index);
-                                return Math.max(1, selected.stock - yaSolicitado);
-                              })()}
-                              {...f}
-                              value={f.value ?? ""}
-                              onChange={(event) => {
-                                const parsedValue = event.target.value
-                                  ? parseInt(event.target.value, 10)
-                                  : 1;
-                                const selected = productos.find(
-                                  (producto) => producto.id === productosWatch[index]?.productoId
-                                );
-                                if (!selected) {
-                                  f.onChange(parsedValue);
-                                  return;
-                                }
-                                const yaSolicitado = getCantidadProductoSolicitada(selected.id, index);
-                                const maximoDisponible = Math.max(1, selected.stock - yaSolicitado);
-                                f.onChange(Math.min(parsedValue, maximoDisponible));
-                              }}
-                            />
-                          </div>
-                        )}
-                      />
-                      <div className="flex items-center justify-between md:col-span-4">
-                        <p className="text-xs text-muted-foreground">
-                          {(() => {
-                            const selected = productos.find(
-                              (producto) => producto.id === productosWatch[index]?.productoId
-                            );
-                            if (!selected) return "Selecciona un producto para ver stock.";
-                            const yaSolicitado = getCantidadProductoSolicitada(selected.id, index);
-                            const disponibleReal = Math.max(0, selected.stock - yaSolicitado);
-                            return `Stock disponible: ${disponibleReal}${selected.unidad ? ` ${selected.unidad}` : ""}`;
-                          })()}
-                        </p>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => removeProducto(index)}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+          <section className="rounded-xl border bg-background p-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <Label htmlFor={`${id}-diagnostico`} className="text-base font-semibold">
+                Diagnóstico
+              </Label>
+              {diagnostico.length > DIAGNOSTICO_MAX - 55 ? (
+                <span className="text-xs tabular-nums text-muted-foreground" aria-live="polite">
+                  {diagnostico.length} de {DIAGNOSTICO_MAX}
+                </span>
+              ) : null}
             </div>
+            <Textarea
+              id={`${id}-diagnostico`}
+              maxLength={DIAGNOSTICO_MAX}
+              placeholder="Qué encontraste hoy"
+              className="mt-2 min-h-24 resize-y"
+              {...form.register("diagnostico")}
+            />
 
-            {hasOpcionesAvanzadas ? (
-              <div className="space-y-4 rounded-md border p-4">
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between text-left"
-                  onClick={() => setMostrarOpcionesAvanzadas((prev) => !prev)}
-                >
+            {verObservaciones || verNotas ? (
+              <div className="mt-4 grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(16rem,1fr))]">
+                {verObservaciones ? (
                   <div>
-                    <p className="font-medium text-sm">Opciones de plan y cobro</p>
-                    <p className="text-xs text-muted-foreground">
-                      Muestre esta sección solo si aplica plan, promoción o financiamiento.
-                    </p>
+                    <Label htmlFor={`${id}-observaciones`}>Observaciones clínicas</Label>
+                    <Textarea id={`${id}-observaciones`} className="mt-2 min-h-24 resize-y" {...form.register("observacionesClinicas")} />
                   </div>
-                  {mostrarOpcionesAvanzadas ? (
-                    <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-
-                {mostrarOpcionesAvanzadas ? (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {hasSeguimientos ? (
-                      <Field>
-                        <FieldLabel>Plan de seguimiento (opcional)</FieldLabel>
-                        <FieldContent>
-                          <Select
-                            value={planSeleccionado}
-                            onValueChange={(value) => {
-                              setPlanSeleccionado(value);
-
-                              if (value === "none") {
-                                form.setValue("seguimientoId", null);
-                                return;
-                              }
-
-                              const etapaEnOrden =
-                                seguimientosPorPlan.find((plan) => plan.planNombre === value)?.seguimientos[0] ??
-                                null;
-
-                              form.setValue("seguimientoId", etapaEnOrden?.id ?? null);
-                              applySeguimientoServicios(etapaEnOrden?.id ?? null);
-                            }}
-                          >
-                            <SelectTrigger>
-                              <SelectValue placeholder="Seleccione un plan" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="none">Sin plan</SelectItem>
-                              {seguimientosPorPlan.map((plan) => (
-                                <SelectItem key={plan.planNombre} value={plan.planNombre}>
-                                  {plan.planNombre}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </FieldContent>
-                        {seguimientoSeleccionado ? (
-                          <FieldDescription>
-                            El plan correspondiente es {seguimientoSeleccionado.planNombre || "Plan"}.
-                          </FieldDescription>
-                        ) : null}
-                      </Field>
-                    ) : null}
-
-                    {hasSeguimientos && planSeleccionado !== "none" && etapasPlanSeleccionado.length > 0 ? (
-                      <Field>
-                        <FieldLabel>Etapa del plan</FieldLabel>
-                        <FieldContent>
-                          <Select
-                            value={form.watch("seguimientoId") || "none"}
-                            onValueChange={(value) => {
-                              const nextValue = value === "none" ? null : value;
-                              form.setValue("seguimientoId", nextValue);
-                              applySeguimientoServicios(nextValue);
-                            }}
-                          >
-                            <SelectTrigger>
-                              <SelectValue placeholder="Seleccione una etapa" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="none">Etapa automática (primera)</SelectItem>
-                              {etapasPlanSeleccionado.map((etapa, index) => (
-                                <SelectItem key={etapa.id} value={etapa.id}>
-                                  {`Etapa ${index + 1}: ${etapa.etapaNombre || "Etapa"}`}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </FieldContent>
-                      </Field>
-                    ) : null}
-
-                    {hasPromociones ? (
-                      <Field>
-                        <FieldLabel>Promoción / paquete (opcional)</FieldLabel>
-                        <FieldContent>
-                          <Select
-                            value={form.watch("promocionId") || "none"}
-                            onValueChange={(value) =>
-                              form.setValue("promocionId", value === "none" ? null : value)
-                            }
-                          >
-                            <SelectTrigger>
-                              <SelectValue placeholder="Seleccione una promoción" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="none">Sin promoción</SelectItem>
-                              {promociones.map((promo) => (
-                                <SelectItem key={promo.id} value={promo.id}>
-                                  {promo.nombre} · <Money value={promo.precioPromocional} />
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </FieldContent>
-                      </Field>
-                    ) : null}
-
-                    {hasFinanciamientos ? (
-                      <Field>
-                        <FieldLabel>Financiamiento (opcional)</FieldLabel>
-                        <FieldContent>
-                          <Select
-                            value={form.watch("financiamientoId") || "none"}
-                            onValueChange={(value) =>
-                              form.setValue("financiamientoId", value === "none" ? null : value)
-                            }
-                          >
-                            <SelectTrigger>
-                              <SelectValue placeholder="Seleccione un financiamiento" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="none">Sin financiamiento</SelectItem>
-                              {financiamientos.map((fin) => (
-                                <SelectItem key={fin.id} value={fin.id}>
-                                  Fin. #{fin.id.slice(0, 8)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </FieldContent>
-                      </Field>
-                    ) : null}
+                ) : null}
+                {verNotas ? (
+                  <div>
+                    <Label htmlFor={`${id}-notas`}>Notas adicionales</Label>
+                    <Textarea
+                      id={`${id}-notas`}
+                      placeholder="Recomendaciones, tratamiento, próxima visita"
+                      className="mt-2 min-h-24 resize-y"
+                      {...form.register("notas")}
+                    />
                   </div>
                 ) : null}
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-
-              <Controller
-                name="descuento"
-                control={form.control}
-                render={({ field, fieldState }) => (
-                  <Field data-invalid={fieldState.invalid}>
-                    <FieldLabel>Descuento % (opcional)</FieldLabel>
-                    <FieldContent>
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        max={100}
-                        value={field.value ?? 0}
-                        onChange={(event) => field.onChange(Math.min(100, Math.max(0, Number(event.target.value || 0))))}
-                      />
-                    </FieldContent>
-                    <FieldDescription>Porcentaje aplicado sobre el subtotal de la consulta.</FieldDescription>
-                    {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                  </Field>
-                )}
-              />
-
-              <Field>
-                <FieldLabel>Subtotal de la consulta</FieldLabel>
-                <FieldContent>
-                  <Input
-                    value={subtotalConsulta.toFixed(2)}
-                    readOnly
-                    className="bg-muted"
-                  />
-                </FieldContent>
-              </Field>
-
-              <Field>
-                <FieldLabel>Monto de descuento</FieldLabel>
-                <FieldContent>
-                  <Input
-                    value={descuentoMonto.toFixed(2)}
-                    readOnly
-                    className="bg-muted"
-                  />
-                </FieldContent>
-              </Field>
-
-              <Field>
-                <FieldLabel>Total de la consulta</FieldLabel>
-                <FieldContent>
-                  <Input
-                    value={totalConsulta.toFixed(2)}
-                    readOnly
-                    className="bg-muted"
-                  />
-                </FieldContent>
-                <FieldDescription>
-                  {financiamientoSeleccionado
-                    ? cuotaPendiente
-                      ? `Total basado en la cuota ${cuotaPendiente.numero}.`
-                      : "No hay cuotas pendientes en este financiamiento."
-                     : promocionSeleccionada
-                      ? "Precio promocional aplicado al paquete seleccionado."
-                      : hasServiciosPlan
-                        ? "Total calculado en base a los servicios del plan."
-                        : "Total calculado en base a servicios y productos de venta seleccionados."}
-                </FieldDescription>
-              </Field>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <FileText className="h-5 w-5" />
-              Diagnostico y Observaciones
-            </CardTitle>
-          <CardDescription>
-              Registre el diagnostico y las observaciones clinicas de la consulta.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <Field>
-              <div className="flex items-center justify-between gap-3 rounded-md border p-3">
-                <div>
-                  <FieldLabel>Usar odontograma en esta consulta</FieldLabel>
-                  <FieldDescription>
-                    Actívelo para marcar las piezas trabajadas durante la consulta.
-                  </FieldDescription>
-                </div>
-                <Switch
-                  checked={usarOdontograma}
-                  onCheckedChange={(checked) => {
-                    setUsarOdontograma(checked);
-                    if (!checked) {
-                      form.setValue("piezasTratadas", [], {
-                        shouldDirty: true,
-                        shouldValidate: true,
-                      });
-                      form.setValue("odontogramaDetalle", [], {
-                        shouldDirty: true,
-                        shouldValidate: true,
-                      });
-                    }
+            <div className="mt-3 flex flex-wrap gap-2">
+              {verObservaciones ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setVerObservaciones(true);
+                    setTimeout(() => form.setFocus("observacionesClinicas"));
                   }}
+                >
+                  <Plus /> Observaciones clínicas
+                </Button>
+              )}
+              {verNotas ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setVerNotas(true);
+                    setTimeout(() => form.setFocus("notas"));
+                  }}
+                >
+                  <Plus /> Notas adicionales
+                </Button>
+              )}
+              <Button type="button" variant="outline" disabled={ocupado} onClick={() => fileRef.current?.click()}>
+                <Paperclip /> Adjuntar radiografía o archivo
+              </Button>
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                hidden
+                accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  void elegirArchivos(files);
+                }}
+              />
+            </div>
+
+            <AdjuntosConsulta
+              archivos={archivos}
+              pendientes={pendientes}
+              busy={ocupado}
+              onRemovePendiente={(file) => setPendientes((prev) => prev.filter((item) => item !== file))}
+              onDelete={eliminarArchivo}
+            />
+          </section>
+        </div>
+
+        <CuentaConsulta
+          form={form}
+          consulta={consulta}
+          servicios={servicios}
+          productos={productos}
+          seguimientos={seguimientos}
+          financiamientos={financiamientos}
+          promociones={promociones}
+          orden={orden}
+          puedeCobrar={puedeCobrar}
+          busy={busy}
+          onGuardar={() => enviar("guardar")}
+          onFinalizar={() => enviar("finalizar")}
+          fecha={
+            verFecha ? (
+              <div className="mt-3 flex items-center justify-center gap-2">
+                <Label htmlFor={`${id}-fecha`} className="font-normal text-muted-foreground">
+                  Fecha
+                </Label>
+                <Input
+                  id={`${id}-fecha`}
+                  type="date"
+                  className="w-40"
+                  value={fechaConsulta ? format(fechaConsulta, "yyyy-MM-dd") : ""}
+                  onChange={(event) =>
+                    form.setValue("fechaConsulta", event.target.value ? new Date(`${event.target.value}T00:00:00`) : null, { shouldDirty: true })
+                  }
                 />
               </div>
-            </Field>
-
-            {usarOdontograma ? (
-              <Controller
-                name="piezasTratadas"
-                control={form.control}
-                render={({ field }) => (
-                  <Field>
-                    <FieldLabel>Odontograma</FieldLabel>
-                    <FieldContent>
-                      <OdontogramaSelector
-                        value={field.value ?? []}
-                        onChange={(nextValue) => field.onChange(nextValue)}
-                        detailValue={odontogramaDetalle}
-                        onDetailChange={(nextValue) => form.setValue("odontogramaDetalle", nextValue, { shouldDirty: true, shouldValidate: true })}
-                      />
-                    </FieldContent>
-                  </Field>
-                )}
-              />
-            ) : null}
-
-            <Controller
-              name="fechaConsulta"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor={field.name}>Fecha de consulta</FieldLabel>
-                  <FieldContent>
-                    <Input
-                      id={field.name}
-                      type="date"
-                      value={field.value ? format(field.value, "yyyy-MM-dd") : ""}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        field.onChange(value ? new Date(`${value}T00:00:00`) : null);
-                      }}
-                    />
-                  </FieldContent>
-                  <FieldDescription>
-                    Puede ajustar la fecha de la consulta si es necesario.
-                  </FieldDescription>
-                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                </Field>
-              )}
-            />
-
-            <Controller
-              name="diagnostico"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor={field.name}>Diagnostico</FieldLabel>
-                  <FieldContent>
-                    <Textarea
-                      id={field.name}
-                      placeholder="Escriba el diagnostico del paciente..."
-                      className="min-h-[100px] resize-y"
-                      {...field}
-                      value={field.value || ""}
-                    />
-                  </FieldContent>
-                  <FieldDescription>
-                    Describa el diagnostico del paciente basado en la evaluacion realizada.
-                  </FieldDescription>
-                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                </Field>
-              )}
-            />
-
-            <Controller
-              name="observacionesClinicas"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor={field.name}>Observaciones clinicas</FieldLabel>
-                  <FieldContent>
-                    <Textarea
-                      id={field.name}
-                      placeholder="Observaciones clinicas relevantes..."
-                      className="min-h-[120px] resize-y"
-                      {...field}
-                      value={field.value || ""}
-                    />
-                  </FieldContent>
-                  <FieldDescription>
-                    Incluya observaciones clinicas importantes del control.
-                  </FieldDescription>
-                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                </Field>
-              )}
-            />
-
-            <Controller
-              name="notas"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor={field.name}>Notas adicionales</FieldLabel>
-                  <FieldContent>
-                    <Textarea
-                      id={field.name}
-                      placeholder="Notas adicionales, recomendaciones, tratamiento..."
-                      className="min-h-[120px] resize-y"
-                      {...field}
-                      value={field.value || ""}
-                    />
-                  </FieldContent>
-                  <FieldDescription>
-                    Incluya notas sobre recomendaciones o informacion adicional.
-                  </FieldDescription>
-                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                </Field>
-              )}
-            />
-          </CardContent>
-        </Card>
-
-        <div className="flex flex-wrap justify-end gap-4">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => router.back()}
-            disabled={isSubmitting}
-          >
-            Cancelar
-          </Button>
-          <Button type="submit" disabled={isSubmitting}>
-            {isSubmitting ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Guardando...
-              </>
-            ) : consulta ? (
-              "Actualizar Consulta"
             ) : (
-              "Registrar Consulta"
-            )}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => form.handleSubmit((data) => onFinalize(data))()}
-            disabled={isSubmitting || totalConsulta <= 0}
-          >
-            Finalizar consulta y generar orden
-          </Button>
-        </div>
+              <p className="mt-2 text-center text-[13px] text-muted-foreground">
+                Fecha: {fechaConsulta ? format(fechaConsulta, "d MMM yyyy", { locale: es }) : "sin fecha"}.{" "}
+                <button
+                  type="button"
+                  onClick={() => setVerFecha(true)}
+                  className="rounded py-1 underline underline-offset-2 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-600"
+                >
+                  Cambiar
+                </button>
+              </p>
+            )
+          }
+        />
       </form>
     </div>
   );

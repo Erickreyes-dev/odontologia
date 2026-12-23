@@ -16,7 +16,7 @@ const defaultSteps: TourStep[] = [
     selector: "[data-tour='workspace-label']",
     title: "Identidad de clínica y suscripción",
     description:
-      "Confirma la clínica activa, el paquete contratado y los días de prueba. Este dato define límites como cantidad de usuarios.",
+      "Confirma la clínica activa arriba del menú. El paquete contratado está en el menú de tu usuario y define límites como la cantidad de usuarios.",
   },
   {
     selector: "[data-tour='sidebar-trigger']",
@@ -34,13 +34,13 @@ const defaultSteps: TourStep[] = [
     selector: "[data-tour='main-menu']",
     title: "Módulos operativos diarios",
     description:
-      "Aquí vive el flujo principal del día: agenda, pacientes, cotizaciones, planes y cobros. Navega en ese orden para reducir retrabajos.",
+      "Aquí vive el flujo principal del día: agenda, pacientes, tratamientos y cobros. Las páginas de cada módulo aparecen como pestañas arriba.",
   },
   {
-    selector: "[data-tour='maintenance-group']",
-    title: "Mantenimiento y seguridad",
+    selector: "[data-tour='main-menu']",
+    title: "Ajustes y seguridad",
     description:
-      "Gestiona roles, permisos, usuarios y catálogos. Usa este bloque para controlar accesos y mantener datos consistentes.",
+      "En Ajustes están médicos, consultorios, roles, permisos, usuarios y catálogos. Usa esa página para controlar accesos y mantener datos consistentes.",
   },
   {
     selector: "[data-tour='main-content']",
@@ -56,7 +56,7 @@ function moduleSteps(moduleName: string, purpose: string, nextAction: string): T
       selector: "[data-tour='workspace-label']",
       title: `Contexto antes de usar ${moduleName}`,
       description:
-        `Verifica clínica activa, paquete y prueba disponible antes de operar ${moduleName}. Así validas límites funcionales y de acceso.`,
+        `Verifica la clínica activa y el paquete, en el menú de tu usuario, antes de operar ${moduleName}. Así validas límites funcionales y de acceso.`,
     },
     {
       selector: "[data-tour='main-content']",
@@ -81,10 +81,10 @@ function moduleSteps(moduleName: string, purpose: string, nextAction: string): T
       description: nextAction,
     },
     {
-      selector: "[data-tour='maintenance-group']",
+      selector: "[data-tour='main-menu']",
       title: `Control de acceso relacionado con ${moduleName}`,
       description:
-        "Si un usuario no ve acciones, revisa su rol/permisos en Mantenimiento. Evita otorgar permisos globales sin necesidad.",
+        "Si un usuario no ve acciones, revisa su rol y permisos en Ajustes. Evita otorgar permisos globales sin necesidad.",
     },
     {
       selector: "[data-tour='sidebar-trigger']",
@@ -119,13 +119,12 @@ export const APP_TOUR_ROUTES: RouteTourConfig[] = [
   },
   {
     key: "/citas",
-    title: "Citas",
-    description:
-      "Organiza la agenda clínica, crea citas y controla el flujo de atención con enfoque en puntualidad.",
+    title: "Agenda",
+    description: "Las citas del día por doctor, las solicitudes de tu página y el calendario, en una sola pantalla.",
     steps: moduleSteps(
-      "Citas",
-      "En esta pantalla organizas la agenda, creas nuevas citas y validas disponibilidad para mantener la puntualidad clínica.",
-      "Tras registrar o mover una cita, pasa a Pacientes o Consulta para continuar con la atención del caso.",
+      "Agenda",
+      "Cada columna es un doctor. Toca un espacio libre para agendar, o una cita para verla, cambiarla o enviarla por WhatsApp.",
+      "La cita que sigue aparece en azul oscuro: toca Iniciar consulta cuando llegue el paciente.",
     ),
   },
   {
@@ -181,22 +180,12 @@ export const APP_TOUR_ROUTES: RouteTourConfig[] = [
   },
   {
     key: "/pagos",
-    title: "Pagos",
-    description: "Registra pagos y financiamientos para mantener trazabilidad financiera por paciente.",
+    title: "Cobros",
+    description: "Lo que te deben, los pagos que recibiste y los financiamientos, en una sola pantalla.",
     steps: moduleSteps(
-      "Pagos",
-      "Esta vista permite registrar abonos y financiamientos para mantener el historial financiero actualizado.",
-      "Al terminar, revisa órdenes de cobro o perfil del paciente para confirmar saldos y próximos vencimientos.",
-    ),
-  },
-  {
-    key: "/ordenes-cobro",
-    title: "Órdenes de cobro",
-    description: "Emite y controla cobros pendientes para sostener el flujo de caja de la clínica.",
-    steps: moduleSteps(
-      "Órdenes de cobro",
-      "Aquí controlas montos pendientes y fechas de cobro para sostener el flujo de caja.",
-      "Después de crear una orden, da seguimiento en Pagos para registrar la recuperación del saldo.",
+      "Cobros",
+      "En Por cobrar está todo lo pendiente, con lo más antiguo primero. Toca Cobrar, elige cuánto y cómo paga, y listo.",
+      "El pago pasa a Pagos recibidos. Ahí descargas el recibo o lo envías por WhatsApp o correo.",
     ),
   },
   {

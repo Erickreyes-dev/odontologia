@@ -17,23 +17,15 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { ArrowLeft, DollarSign, Receipt } from "lucide-react";
 import Link from "next/link";
-import { PagoFormModal } from "./PagoFormModal";
 import type { FinanciamientoDetalle } from "../schema";
 import { ESTADOS_FINANCIAMIENTO } from "../schema";
-import type { OrdenCobroWithRelations } from "@/app/(protected)/ordenes-cobro/schema";
 import { OrdenCobroFormModal } from "@/app/(protected)/ordenes-cobro/components/OrdenCobroFormModal";
 import { useTenantCurrency } from "@/hooks/use-tenant-currency";
 import { formatMoneyAmount } from "@/lib/currency-format";
 
 interface FinanciamientoDetalleClientProps {
   financiamiento: FinanciamientoDetalle;
-  financiamientosParaPago: {
-    pacienteId: string;
-    id: string;
-    pacienteNombre: string;
-    cuotasLista: { id: string; numero: number; monto: number; pagada: boolean }[];
-  }[];
-  ordenesCobro: OrdenCobroWithRelations[];
+  puedeCobrar: boolean;
 }
 
 const getEstadoBadge = (estado: string) => {
@@ -58,12 +50,10 @@ const getEstadoBadge = (estado: string) => {
 
 export function FinanciamientoDetalleClient({
   financiamiento,
-  financiamientosParaPago,
-  ordenesCobro,
+  puedeCobrar,
 }: FinanciamientoDetalleClientProps) {
   const router = useRouter();
   const currency = useTenantCurrency();
-  const [pagoModalOpen, setPagoModalOpen] = useState(false);
   const [ordenModalOpen, setOrdenModalOpen] = useState(false);
 
   const cuotas = financiamiento.cuotasLista ?? [];
@@ -72,14 +62,12 @@ export function FinanciamientoDetalleClient({
   const interesMonto = montoFinanciado * (financiamiento.interes / 100);
   const totalConInteres = montoFinanciado + interesMonto;
 
-  const ordenesPendientes = ordenesCobro.filter(
-    (orden) => orden.financiamientoId === financiamiento.id
-  );
+  const porCobrar = puedeCobrar && financiamiento.estado !== "CANCELADO" && cuotas.some((cuota) => !cuota.pagada);
 
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href="/pagos">
+        <Link href="/pagos?ver=financiamientos" aria-label="Volver a Financiamientos">
           <Button variant="ghost" size="icon">
             <ArrowLeft className="h-4 w-4" />
           </Button>
@@ -98,16 +86,20 @@ export function FinanciamientoDetalleClient({
               </p>
               {getEstadoBadge(financiamiento.estado)}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => setOrdenModalOpen(true)}>
-                <Receipt className="h-4 w-4 mr-2" />
-                Generar Orden de Cobro
-              </Button>
-              <Button onClick={() => setPagoModalOpen(true)} disabled={ordenesPendientes.length === 0}>
-                <DollarSign className="h-4 w-4 mr-2" />
-                Registrar Pago
-              </Button>
-            </div>
+            {porCobrar ? (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => setOrdenModalOpen(true)}>
+                  <Receipt className="h-4 w-4 mr-2" />
+                  Generar orden de cobro
+                </Button>
+                <Button asChild variant="brand">
+                  <Link href={`/pagos?financiamiento=${financiamiento.id}`}>
+                    <DollarSign className="h-4 w-4 mr-2" />
+                    Registrar pago
+                  </Link>
+                </Button>
+              </div>
+            ) : null}
           </div>
         </CardHeader>
         <CardContent>
@@ -211,30 +203,8 @@ export function FinanciamientoDetalleClient({
       <OrdenCobroFormModal
         open={ordenModalOpen}
         onOpenChange={setOrdenModalOpen}
-        pacientes={[
-          {
-            id: financiamiento.pacienteId,
-            nombre: financiamiento.pacienteNombre ?? "",
-            apellido: "",
-          },
-        ]}
-        onSuccess={() => router.refresh()}
-      />
-
-      <PagoFormModal
-        open={pagoModalOpen}
-        onOpenChange={setPagoModalOpen}
-        ordenesCobro={ordenesPendientes.map((orden) => ({
-          id: orden.id,
-          pacienteNombre: orden.pacienteNombre ?? "",
-          monto: orden.monto,
-          financiamientoId: orden.financiamientoId,
-          pacienteId: orden.pacienteId,
-        }))}
-        financiamientos={financiamientosParaPago.map(fin => ({
-          ...fin,
-          pacienteId: fin.pacienteId ?? financiamiento.pacienteId,
-        }))}
+        pacienteId={financiamiento.pacienteId}
+        financiamientoId={financiamiento.id}
         onSuccess={() => router.refresh()}
       />
     </div>

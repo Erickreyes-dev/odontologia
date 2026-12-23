@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getTourByPath } from "@/lib/app-tour-config";
 import { usePathname } from "next/navigation";
-import { BookOpen, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -11,26 +11,24 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 
-export function AppHelpGuide() {
+export function AppHelpGuide({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const pathname = usePathname();
   const tour = useMemo(() => getTourByPath(pathname), [pathname]);
   const [stepIndex, setStepIndex] = useState(0);
-  const currentStep = tour.steps[stepIndex];
+  const currentStep = tour.steps[stepIndex] ?? tour.steps[0];
+
+  // Cada módulo tiene su propia guía: al abrirla se empieza por el primer paso.
+  useEffect(() => {
+    if (open) setStepIndex(0);
+  }, [open, tour]);
 
   const goPrevious = () => setStepIndex((prev) => Math.max(prev - 1, 0));
   const goNext = () => setStepIndex((prev) => Math.min(prev + 1, tour.steps.length - 1));
 
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button size="sm" variant="outline" className="max-w-full">
-          <BookOpen className="mr-2 h-4 w-4 shrink-0" />
-          <span className="truncate">Guía rápida</span>
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">

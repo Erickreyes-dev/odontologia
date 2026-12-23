@@ -1311,7 +1311,7 @@ export function PacientePerfil({
               <HandCoins className="h-5 w-5" />
               Financiamientos
             </span>
-            <Link href={`/pagos?pacienteId=${paciente.id}`}>
+            <Link href={`/pagos?ver=financiamientos&pacienteId=${paciente.id}`}>
               <Button size="sm" variant="outline">
                 Gestionar financiamientos
               </Button>
@@ -1331,7 +1331,7 @@ export function PacientePerfil({
               <p className="text-muted-foreground">
                 Este paciente no tiene financiamientos registrados.
               </p>
-              <Link href={`/pagos?pacienteId=${paciente.id}`}>
+              <Link href={`/pagos?ver=financiamientos&pacienteId=${paciente.id}`}>
                 <Button variant="outline" className="mt-4">
                   <HandCoins className="h-4 w-4 mr-2" />
                   Crear financiamiento
@@ -1421,7 +1421,7 @@ export function PacientePerfil({
               <p className="text-muted-foreground">
                 Este paciente no tiene pagos registrados.
               </p>
-              <Link href="/pagos">
+              <Link href={`/pagos?pacienteId=${paciente.id}`}>
                 <Button variant="outline" className="mt-4">
                   <DollarSign className="h-4 w-4 mr-2" />
                   Registrar Pago

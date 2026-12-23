@@ -1,5 +1,6 @@
 "use server";
 
+import { agendarCita } from "@/app/(protected)/citas/agenda-actions";
 import { requirePermission } from "@/lib/authz";
 import { getSession } from "@/auth";
 import { prisma } from "@/lib/prisma";
@@ -41,25 +42,19 @@ export async function quickCreatePaciente(input: { nombre: string; apellido: str
 }
 
 export async function quickCreateCita(input: { pacienteId: string; medicoId: string; consultorioId: string; fechaHora: string; motivo?: string }) {
-  await requirePermission("crear_citas");
-  const session = await getSession();
-  if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
-
-  await prisma.cita.create({
-    data: {
-      id: randomUUID(),
-      tenantId: session.TenantId,
-      pacienteId: input.pacienteId,
-      medicoId: input.medicoId,
-      consultorioId: input.consultorioId,
-      fechaHora: new Date(input.fechaHora),
-      estado: "PENDIENTE",
-      motivo: input.motivo || null,
-    },
+  // Mismas reglas que la agenda: hora de la clínica, horario libre y datos de la clínica.
+  const [dia = "", hora = ""] = input.fechaHora.split("T");
+  const resultado = await agendarCita({
+    paciente: { tipo: "registrado", id: input.pacienteId },
+    medicoId: input.medicoId,
+    consultorioId: input.consultorioId,
+    dia,
+    hora: hora.slice(0, 5),
+    motivo: input.motivo ?? "",
+    observacion: "",
+    enviarCorreo: false,
   });
-
-  revalidatePath("/citas");
-  return { success: true as const };
+  return resultado.success ? { success: true as const } : { success: false as const, error: resultado.error };
 }
 
 export async function quickCreateCotizacion(input: { pacienteId: string; total: number; observacion?: string }) {
@@ -67,12 +62,15 @@ export async function quickCreateCotizacion(input: { pacienteId: string; total: 
   const session = await getSession();
   if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
 
+  const paciente = await prisma.paciente.count({ where: { id: input.pacienteId, tenantId: session.TenantId } });
+  if (!paciente) return { success: false as const, error: "El paciente no existe en esta clínica." };
+
   await prisma.cotizacion.create({
     data: {
       id: randomUUID(),
       tenantId: session.TenantId,
       pacienteId: input.pacienteId,
-      estado: "BORRADOR",
+      estado: "borrador",
       total: input.total,
       observacion: input.observacion || null,
     },
