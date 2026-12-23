@@ -8,16 +8,14 @@ import { DataTable } from "./components/data-table";
 import PermissionListMobile from "./components/permisos-list-mobile";
 
 export default async function EstadoServicio() {
-
-
   const permisos = await getSessionPermisos();
 
-
-  const data = await getPermisos();
 
   if (!permisos?.includes("ver_permisos")) {
     return <NoAcceso />;
   }
+
+  const data = await getPermisos();
 
   return (
     <div className="container mx-auto py-2">

@@ -16,7 +16,6 @@ export default async function CreateServicioPage() {
 
 
   const medicos = await getMedicosActivos();
-  console.log("🚀 ~ CreateServicioPage ~ medicos:", medicos)
 
   return (
     <div className="container mx-auto py-4">

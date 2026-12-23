@@ -12,6 +12,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Eye, EyeOff } from "lucide-react";
+import { toast } from "sonner";
 
 import { getSession, login } from "../../../auth";
 import ForgotPasswordForm from "./forworgot";
@@ -231,14 +232,14 @@ export default function Login() {
           <DialogHeader>
             <DialogTitle>Recuperar contraseña</DialogTitle>
             <DialogDescription>
-              Ingresa tu usuario para recibir un correo con el enlace de restablecimiento.
+              Escribe tu correo y te enviaremos un enlace para crear una contraseña nueva.
             </DialogDescription>
           </DialogHeader>
           <ForgotPasswordForm
             onCancel={() => setOpen(false)}
             onSuccess={() => {
               setOpen(false);
-              router.push("/login");
+              toast.success("Si los datos coinciden con una cuenta, el enlace llegará a su correo en unos minutos.");
             }}
           />
         </DialogContent>

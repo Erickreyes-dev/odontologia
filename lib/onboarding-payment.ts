@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { TENANT_PERMISSIONS } from "@/lib/permission-catalog";
+import { asegurarPermisos } from "@/lib/rol-administrador";
 import { calculateExpirationDateByPlan, resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { capturePaypalOrder, getPaypalOrder } from "@/lib/paypal";
 import type { Prisma } from "@/lib/generated/prisma";
@@ -69,18 +69,10 @@ async function ensureTenantAdmin(tx: Prisma.TransactionClient, tenant: { id: str
   }
 
   // Solo permisos de clínica: la tabla también contiene los de plataforma (gestionar_tenants, etc.).
-  for (const permission of TENANT_PERMISSIONS) {
-    const permiso = await tx.permiso.upsert({
-      where: { nombre: permission.nombre },
-      update: { descripcion: permission.descripcion, activo: true },
-      create: { id: randomUUID(), nombre: permission.nombre, descripcion: permission.descripcion, activo: true },
-    });
-    await tx.rolPermiso.upsert({
-      where: { rolId_permisoId: { rolId: adminRole.id, permisoId: permiso.id } },
-      update: {},
-      create: { id: randomUUID(), rolId: adminRole.id, permisoId: permiso.id },
-    });
-  }
+  await tx.rolPermiso.createMany({
+    data: (await asegurarPermisos()).map((permisoId) => ({ id: randomUUID(), rolId: adminRole.id, permisoId })),
+    skipDuplicates: true,
+  });
 
   const correo = tenant.contactoCorreo?.toLowerCase();
   if (!correo) throw new Error("La pre-suscripción no tiene correo de contacto");

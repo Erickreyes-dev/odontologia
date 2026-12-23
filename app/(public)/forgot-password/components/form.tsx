@@ -24,8 +24,8 @@ export default function ResetPasswordForm({ token }: Props) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 6) {
-      toast.error("La contraseña debe tener al menos 6 caracteres");
+    if (newPassword.length < 8) {
+      toast.error("La contraseña debe tener al menos 8 caracteres");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -35,11 +35,11 @@ export default function ResetPasswordForm({ token }: Props) {
 
     startTransition(async () => {
       const res = await resetPassword(token, newPassword);
-      if (res === true) {
+      if (res.success) {
         toast.success("Contraseña cambiada con éxito");
-        router.push("/");
+        router.push("/login");
       } else {
-        toast("Error al cambiar la contraseña:", { description: res || "Error desconocido" });
+        toast.error(res.error);
       }
     });
   };

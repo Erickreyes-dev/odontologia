@@ -1,9 +1,13 @@
+import NoAcceso from "@/components/noAccess";
+import { tienePermiso } from "@/lib/authz";
 import HeaderComponent from "@/components/HeaderComponent";
 import { ListPlus } from "lucide-react";
 import { getCatalogosPaciente } from "../../pacientes/actions";
 import { CatalogosPacienteForms } from "./components/catalogos-paciente-forms";
 
 export default async function CatalogosMantenimientoPage() {
+  if (!(await tienePermiso("crear_pacientes"))) return <NoAcceso />;
+
   const catalogos = await getCatalogosPaciente();
 
   return (

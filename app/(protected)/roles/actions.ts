@@ -1,5 +1,6 @@
 
 "use server";
+import { ROL_DEL_SITIO } from "@/lib/plataforma";
 import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma"; // Asegúrate de importar correctamente tu cliente de Prisma
 import { randomUUID } from "crypto";
@@ -9,6 +10,7 @@ import { tenantWhere, withTenantData } from "@/lib/tenant-query";
 import { PLATFORM_PERMISSIONS, TENANT_PERMISSIONS } from "@/lib/permission-catalog";
 
 export async function getRolesPermisos(): Promise<RolDTO[]> {
+  await requirePermission("ver_roles");
   try {
     const roles = await prisma.rol.findMany({
       where: await tenantWhere<Prisma.RolWhereInput>(),
@@ -39,6 +41,7 @@ export async function getRolesPermisos(): Promise<RolDTO[]> {
 }
 
 export async function getRolesPermisosActivos(): Promise<RolDTO[]> {
+  await requirePermission("ver_roles", "crear_usuario", "editar_usuario");
   try {
     const roles = await prisma.rol.findMany({
       where: await tenantWhere<Prisma.RolWhereInput>(),
@@ -100,6 +103,8 @@ export async function putRol({ rol }: { rol: RolDTO }): Promise<RolDTO | null> {
       include: { permisos: { include: { permiso: { select: { id: true, nombre: true } } } } },
     });
     if (!existing) return null;
+    // Con ese nombre, la clínica pasaría por la que administra el sitio.
+    if (rol.nombre.trim().toLowerCase() === ROL_DEL_SITIO.toLowerCase() && existing.nombre !== ROL_DEL_SITIO) return null;
 
     const assignableIds = await filterAssignablePermisoIds(
       rol.permisos.map((p: PermisosRol) => p.id),
@@ -155,6 +160,7 @@ export async function putRol({ rol }: { rol: RolDTO }): Promise<RolDTO | null> {
 
 
 export async function getRolPermisoById(id: string): Promise<RolDTO | null> {
+  await requirePermission("ver_roles", "editar_roles");
   try {
     const rol = await prisma.rol.findFirst({
       where: await tenantWhere<Prisma.RolWhereInput>({ id }),
@@ -195,6 +201,7 @@ export async function postRol({
 }): Promise<RolDTO | null> {
   try {
     const session = await requirePermission("crear_roles");
+    if (rol.nombre.trim().toLowerCase() === ROL_DEL_SITIO.toLowerCase()) return null;
     const assignableIds = await filterAssignablePermisoIds(
       rol.permisos.map((p: PermisosRol) => p.id),
       session.Permiso ?? []

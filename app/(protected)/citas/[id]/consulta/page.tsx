@@ -1,3 +1,5 @@
+import NoAcceso from "@/components/noAccess";
+import { tienePermiso } from "@/lib/authz";
 import { notFound } from "next/navigation";
 import { getSessionPermisos } from "@/auth";
 import { getFinanciamientosPorPaciente } from "@/app/(protected)/pagos/actions";
@@ -18,6 +20,8 @@ interface ConsultaPageProps {
 }
 
 export default async function ConsultaPage({ params }: ConsultaPageProps) {
+  if (!(await tienePermiso("ver_citas"))) return <NoAcceso />;
+
   const { id } = await params;
   const [cita, consulta, permisos] = await Promise.all([getCitaParaConsulta(id), getConsultaByCitaId(id), getSessionPermisos()]);
 

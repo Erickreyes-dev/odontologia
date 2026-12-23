@@ -95,6 +95,7 @@ async function validarPlan(tx: Prisma.TransactionClient, plan: PlanTratamiento) 
  * Obtiene todos los planes de tratamiento
  */
 export async function getPlanesTratamiento(): Promise<PlanTratamiento[]> {
+  await requirePermission("ver_planes_tratamiento", "ver_pacientes");
   try {
     const records = await prisma.planTratamiento.findMany({
       where: await tenantWhere<Prisma.PlanTratamientoWhereInput>(),
@@ -182,6 +183,7 @@ export async function getPlanesTratamiento(): Promise<PlanTratamiento[]> {
  * Obtiene los planes de un paciente
  */
 export async function getPlanesByPaciente(pacienteId: string): Promise<PlanTratamiento[]> {
+  await requirePermission("ver_planes_tratamiento", "ver_pacientes");
   const planes = await getPlanesTratamiento();
   return planes.filter((p) => p.pacienteId === pacienteId);
 }
@@ -190,6 +192,7 @@ export async function getPlanesByPaciente(pacienteId: string): Promise<PlanTrata
  * Obtiene un plan por ID con todos sus detalles
  */
 export async function getPlanById(id: string): Promise<PlanTratamiento | null> {
+  await requirePermission("ver_planes_tratamiento", "editar_planes_tratamiento");
   const planes = await getPlanesTratamiento();
   return planes.find((p) => p.id === id) ?? null;
 }
@@ -497,6 +500,7 @@ export async function updateSeguimiento(
  * Obtiene seguimientos pendientes de un paciente
  */
 export async function getSeguimientosPendientes(pacienteId: string): Promise<Seguimiento[]> {
+  await requirePermission("ver_planes_tratamiento", "ver_pacientes", "ver_citas");
   try {
     const records = await prisma.seguimiento.findMany({
       where: await tenantWhere<Prisma.SeguimientoWhereInput>({ pacienteId, estado: "PENDIENTE" }),

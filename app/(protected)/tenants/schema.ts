@@ -1,36 +1,36 @@
 import { z } from "zod";
+import { esDia } from "@/lib/fecha-clinica";
 
-export const periodosPlan = ["mensual", "trimestral", "semestral", "anual"] as const;
+const periodo = z.enum(["mensual", "trimestral", "semestral", "anual"], { message: "Elige cada cuánto paga." });
 
-export const tenantCreateSchema = z.object({
-  nombre: z.string().min(3, "El nombre es requerido").max(120),
+export const nuevaClinicaSchema = z.object({
+  nombre: z.string().trim().min(3, "Escribe el nombre de la clínica.").max(120),
   slug: z
     .string()
-    .min(3, "El slug es requerido")
-    .max(60)
-    .regex(/^[a-z0-9-]+$/, "Use minúsculas, números y guiones"),
-  paqueteId: z.string().uuid("Seleccione un paquete válido"),
-  periodoPlan: z.enum(periodosPlan, { message: "Seleccione un período de plan válido" }),
-  adminNombre: z.string().min(3, "El nombre del admin es requerido").max(120),
-  adminCorreo: z.string().email("Correo inválido"),
+    .trim()
+    .min(3, "La dirección web necesita al menos 3 letras.")
+    .max(50, "La dirección web admite hasta 50 letras.")
+    .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "En la dirección web usa minúsculas, números y guiones."),
+  paisCodigo: z.string().length(2),
+  paqueteId: z.string().uuid("Elige un paquete."),
+  periodoPlan: periodo,
+  adminNombre: z.string().trim().min(3, "Escribe el nombre de la persona encargada.").max(120),
+  adminCorreo: z.string().trim().toLowerCase().email("Escribe un correo válido.").max(150),
   adminUsuario: z
     .string()
-    .min(4, "Usuario mínimo 4 caracteres")
+    .trim()
+    .min(4, "El usuario necesita al menos 4 letras.")
     .max(50)
-    .regex(/^[a-z0-9._-]+$/, "Use minúsculas, números, punto, guión o guión bajo"),
-  adminPassword: z.string().min(8, "Contraseña mínima de 8 caracteres").optional(),
+    .regex(/^[a-z0-9._-]+$/, "En el usuario usa minúsculas, números, punto o guion."),
 });
 
-export const tenantPlanUpdateSchema = z.object({
-  tenantId: z.string().uuid("Tenant inválido"),
-  paqueteId: z.string().uuid("Paquete inválido"),
-  periodoPlan: z.enum(periodosPlan, { message: "Seleccione un período de plan válido" }),
-  estado: z.enum(["vigente", "expirado", "cancelado"], { message: "Seleccione un estado comercial válido" }),
-  fechaExpiracion: z.coerce.date({
-    required_error: "La fecha de finalización es requerida",
-    invalid_type_error: "La fecha de finalización no es válida",
-  }),
+export const planClinicaSchema = z.object({
+  id: z.string().uuid(),
+  paqueteId: z.string().uuid("Elige un paquete."),
+  periodoPlan: periodo,
+  vence: z.string().refine(esDia, "Elige una fecha válida."),
+  enPrueba: z.boolean(),
 });
 
-export type TenantCreateInput = z.infer<typeof tenantCreateSchema>;
-export type TenantPlanUpdateInput = z.infer<typeof tenantPlanUpdateSchema>;
+export type NuevaClinica = z.infer<typeof nuevaClinicaSchema>;
+export type PlanClinica = z.infer<typeof planClinicaSchema>;

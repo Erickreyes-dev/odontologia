@@ -17,7 +17,7 @@ export default async function Seguros() {
   if (!session?.TenantId || !session?.TenantSlug) {
     return <NoAcceso />;
   }
-  if (!permisos?.includes("ver_seguros")) {
+  if (!permisos?.includes("ver_medicos")) {
     return <NoAcceso />;
   }
   const data = await getMedicos();

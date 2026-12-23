@@ -20,6 +20,7 @@ const esEstadoCita = (estado: string) => ESTADOS_CITA.some(({ value }) => value 
  * Obtiene las citas de un paciente especifico
  */
 export async function getCitasByPaciente(pacienteId: string): Promise<Cita[]> {
+  await requirePermission("ver_citas", "ver_pacientes");
   try {
     const records = await prisma.cita.findMany({
       where: await tenantWhere<Prisma.CitaWhereInput>({ pacienteId }),
@@ -80,6 +81,7 @@ export async function getSeguimientoContextoParaCita(seguimientoId: string): Pro
     }
   | null
 > {
+  await requirePermission("ver_citas", "crear_citas");
   try {
     const seguimiento = await prisma.seguimiento.findFirst({
       where: await tenantWhere<Prisma.SeguimientoWhereInput>({ id: seguimientoId, estado: "PENDIENTE" }),

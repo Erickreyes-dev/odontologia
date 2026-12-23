@@ -34,6 +34,9 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ key:
     if (!sameTenant && !publicTenant) return new NextResponse("No autorizado", { status: 401 });
   } else {
     if (!session || !sameTenant) return new NextResponse("No autorizado", { status: 401 });
+    // Son radiografías y documentos de pacientes: no basta con ser de la clínica.
+    const permisos = parsed.folder === "consultas" ? ["ver_citas", "ver_pacientes"] : ["ver_pacientes"];
+    if (!permisos.some((permiso) => session.Permiso.includes(permiso))) return new NextResponse("No autorizado", { status: 403 });
 
     const exists = parsed.folder === "consultas"
       ? await prisma.consultaArchivo.findFirst({ where: { tenantId: session.TenantId, key }, select: { id: true } })

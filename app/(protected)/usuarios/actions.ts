@@ -1,5 +1,7 @@
 "use server";
 
+import { requirePermission } from "@/lib/authz";
+import { esPermisoDelSitio } from "@/lib/plataforma";
 import { prisma } from "@/lib/prisma";
 import { EmailService, MailPayload } from "@/lib/sendEmail";
 import { generateUserCreatedEmailHtml } from "@/lib/templates/createUserEmail";
@@ -62,6 +64,7 @@ export async function getUserQuotaStatus() {
  * Obtener todos los usuarios con rol y empleado
  */
 export async function getUsuarios(): Promise<Usuario[]> {
+  await requirePermission("ver_usuarios");
   const records = await prisma.usuarios.findMany({
     where: await tenantWhere<Prisma.UsuariosWhereInput>(),
     include: {
@@ -83,6 +86,14 @@ export async function getUsuarios(): Promise<Usuario[]> {
       ? `https://www.google.com/s2/photos/profile/${encodeURIComponent(r.correo)}?sz=96`
       : `https://ui-avatars.com/api/?name=${encodeURIComponent(r.usuario)}&background=0ea5e9&color=ffffff`,
   }));
+}
+
+/** Dar o tocar una cuenta que administra el sitio solo lo puede hacer quien ya lo administra. */
+function exigirPermisoParaRol(permisos: string[], roles: { permisos: { permiso: { nombre: string } }[] }[]) {
+  if (permisos.includes("gestionar_tenants")) return;
+  if (roles.some((rol) => rol.permisos.some(({ permiso }) => esPermisoDelSitio(permiso.nombre)))) {
+    throw new Error("Solo quien administra el sitio puede cambiar ese rol.");
+  }
 }
 
 /**
@@ -108,7 +119,7 @@ export async function createUsuario(data: Usuario): Promise<Usuario> {
   const [rol, empleado, usuarioExistente] = await prisma.$transaction([
     prisma.rol.findFirst({
       where: { id: data.rol_id, tenantId: session.TenantId, activo: true },
-      select: { id: true },
+      select: { id: true, permisos: { select: { permiso: { select: { nombre: true } } } } },
     }),
     prisma.empleados.findFirst({
       where: { id: data.empleado_id, tenantId: session.TenantId, activo: true },
@@ -121,6 +132,7 @@ export async function createUsuario(data: Usuario): Promise<Usuario> {
   ]);
 
   if (!rol) throw new Error("El rol seleccionado no existe o no está activo.");
+  exigirPermisoParaRol(session.Permiso, [rol]);
   if (!empleado) throw new Error("El empleado seleccionado no existe o no está activo.");
   if (usuarioExistente) throw new Error("Ya existe un usuario con ese nombre en su clínica.");
 
@@ -217,7 +229,10 @@ export async function updateUsuario(data: Usuario): Promise<Usuario> {
     throw new Error("El nombre de usuario debe tener al menos 3 caracteres.");
   }
 
-  const existing = await prisma.usuarios.findFirst({ where: await tenantWhere<Prisma.UsuariosWhereInput>({ id: data.id }) });
+  const existing = await prisma.usuarios.findFirst({
+    where: await tenantWhere<Prisma.UsuariosWhereInput>({ id: data.id }),
+    include: { rol: { select: { permisos: { select: { permiso: { select: { nombre: true } } } } } } },
+  });
   if (!existing) throw new Error("Usuario no encontrado en la clínica");
 
   if (!existing.activo && data.activo) {
@@ -242,7 +257,7 @@ export async function updateUsuario(data: Usuario): Promise<Usuario> {
   const [rol, empleado] = await prisma.$transaction([
     prisma.rol.findFirst({
       where: { id: data.rol_id, tenantId: session.TenantId, activo: true },
-      select: { id: true },
+      select: { id: true, permisos: { select: { permiso: { select: { nombre: true } } } } },
     }),
     prisma.empleados.findFirst({
       where: { id: data.empleado_id, tenantId: session.TenantId, activo: true },
@@ -250,6 +265,7 @@ export async function updateUsuario(data: Usuario): Promise<Usuario> {
     }),
   ]);
   if (!rol) throw new Error("El rol seleccionado no existe o no está activo.");
+  exigirPermisoParaRol(session.Permiso, [rol, existing.rol]);
   if (!empleado) throw new Error("El empleado seleccionado no existe o no está activo.");
 
   const empleadoYaAsignado = await prisma.usuarios.findFirst({
@@ -304,6 +320,7 @@ export async function updateUsuario(data: Usuario): Promise<Usuario> {
  * Obtener usuario por ID
  */
 export async function getUsuarioById(id: string): Promise<Usuario | null> {
+  await requirePermission("ver_usuarios", "editar_usuario");
   const r = await prisma.usuarios.findFirst({
     where: await tenantWhere<Prisma.UsuariosWhereInput>({ id }),
     include: {

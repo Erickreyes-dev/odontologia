@@ -1,3 +1,4 @@
+import { precioDelPeriodo } from "@/lib/precio-paquete";
 import HeaderComponent from "@/components/HeaderComponent";
 import { CreditCard } from "lucide-react";
 import { redirect } from "next/navigation";
@@ -93,9 +94,9 @@ export default async function BillingPage(
           descripcion: pkg.descripcion,
           maxUsuarios: pkg.maxUsuarios,
           precioMensual: Number(pkg.precio ?? 0),
-          precioTrimestral: Number(pkg.precioTrimestral ?? Number(pkg.precio ?? 0) * 3),
-          precioSemestral: Number(pkg.precioSemestral ?? Number(pkg.precio ?? 0) * 6),
-          precioAnual: Number(pkg.precioAnual ?? Number(pkg.precio ?? 0) * 12),
+          precioTrimestral: precioDelPeriodo(pkg, "trimestral"),
+          precioSemestral: precioDelPeriodo(pkg, "semestral"),
+          precioAnual: precioDelPeriodo(pkg, "anual"),
         }))}
         facturarNombre={latestInvoice?.facturarNombre ?? data.contactoNombre ?? ""}
         facturarCorreo={latestInvoice?.facturarCorreo ?? data.contactoCorreo ?? ""}

@@ -679,6 +679,7 @@ export async function createPago(
 export async function getPagosByPaciente(
   pacienteId: string
 ): Promise<PagoWithRelations[]> {
+  await requirePermission("ver_pagos", "ver_pacientes");
   try {
     const records = await prisma.pago.findMany({
       where: await tenantWhere<Prisma.PagoWhereInput>({ ordenCobro: { pacienteId } }),
@@ -705,6 +706,7 @@ export async function getPagosByPaciente(
  * Obtiene un pago por ID
  */
 export async function getPagoById(id: string): Promise<PagoWithRelations | null> {
+  await requirePermission("ver_pagos", "crear_pagos");
   try {
     const r = await prisma.pago.findFirst({
       where: await tenantWhere<Prisma.PagoWhereInput>({ id }),
@@ -767,6 +769,7 @@ function mapPagoToWithRelations(r: {
 }
 
 export async function getReciboByPagoId(pagoId: string): Promise<Recibo | null> {
+  await requirePermission("ver_pagos", "ver_pacientes");
   try {
     const recibo = await prisma.recibo.findFirst({
       where: await tenantWhere<Prisma.ReciboWhereInput>({ pagoId }),
@@ -828,6 +831,7 @@ export async function getReciboByPagoId(pagoId: string): Promise<Recibo | null> 
 export async function getFinanciamientoDetalle(
   financiamientoId: string
 ): Promise<FinanciamientoDetalle | null> {
+  await requirePermission("ver_pagos");
   try {
     const r = await prisma.financiamiento.findFirst({
       where: await tenantWhere<Prisma.FinanciamientoWhereInput>({ id: financiamientoId }),
@@ -877,6 +881,7 @@ export async function getFinanciamientoDetalle(
 }
 
 export async function getFinanciamientosPorPaciente( pacienteId: string): Promise<FinanciamientoDetalle[]> {
+  await requirePermission("ver_pagos", "ver_pacientes", "ver_citas");
   try {
     const records = await prisma.financiamiento.findMany({
       where: await tenantWhere<Prisma.FinanciamientoWhereInput>({ pacienteId: pacienteId }),
@@ -1161,6 +1166,7 @@ export async function sendPagoWhatsapp(
 export async function getCotizacionesAceptadas(): Promise<
   { id: string; total: number; pacienteId: string; pacienteNombre: string }[]
 > {
+  await requirePermission("ver_pagos");
   try {
     const cotizaciones = await prisma.cotizacion.findMany({
       where: await tenantWhere<Prisma.CotizacionWhereInput>({ estado: "aceptada" }),
@@ -1184,6 +1190,7 @@ export async function getCotizacionesAceptadas(): Promise<
 export async function getPlanesActivos(): Promise<
   { id: string; nombre: string; pacienteNombre: string; pacienteId: string; montoTotal: number }[]
 > {
+  await requirePermission("ver_pagos");
   try {
     const planes = await prisma.planTratamiento.findMany({
       where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ estado: "ACTIVO" }),

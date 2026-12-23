@@ -13,9 +13,7 @@ export type NavSectionKey =
   | "finanzas"
   | "catalogo"
   | "ajustes"
-  | "dashboardAdmin"
-  | "tenants"
-  | "paquetes";
+  | "sitio";
 
 export type NavSection = {
   key: NavSectionKey;
@@ -131,22 +129,15 @@ export const NAV_SECTIONS: NavSection[] = [
     pages: AJUSTES_GRUPOS.flatMap((grupo) => grupo.pages),
   },
   {
-    key: "dashboardAdmin",
-    titleKey: "sidebar.dashboardAdmin",
+    key: "sitio",
+    titleKey: "nav.site",
     grupo: "plataforma",
-    pages: [{ titleKey: "sidebar.dashboardAdmin", url: "/dashboard-admin", permiso: "ver_dashboard_admin" }],
-  },
-  {
-    key: "tenants",
-    titleKey: "sidebar.tenants",
-    grupo: "plataforma",
-    pages: [{ titleKey: "sidebar.tenants", url: "/tenants", permiso: "ver_tenants" }],
-  },
-  {
-    key: "paquetes",
-    titleKey: "sidebar.packages",
-    grupo: "plataforma",
-    pages: [{ titleKey: "sidebar.packages", url: "/paquetes", permiso: "ver_paquetes" }],
+    pages: [
+      { titleKey: "nav.siteSummary", url: "/dashboard-admin", permiso: "ver_dashboard_admin" },
+      { titleKey: "nav.clinics", url: "/tenants", permiso: "ver_tenants" },
+      { titleKey: "sidebar.packages", url: "/paquetes", permiso: "ver_paquetes" },
+      { titleKey: "nav.siteAccess", url: "/dashboard-admin/accesos", permiso: "gestionar_tenants" },
+    ],
   },
 ];
 

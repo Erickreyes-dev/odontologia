@@ -5,6 +5,14 @@ import { deleteTenantFileFromS3, uploadTenantFileToS3 } from "@/lib/s3";
 // Lista blanca de carpetas permitidas en el sistema
 const ALLOWED_FOLDERS = ["logos", "imagenes", "perfiles", "ventas", "documentos", "notas", "consultas", "pacientes"];
 
+/** Quién puede agregar o quitar archivos en cada carpeta. */
+const PERMISOS: Record<string, string[]> = {
+  consultas: ["crear_citas", "editar_citas"],
+  pacientes: ["crear_pacientes", "editar_pacientes"],
+};
+
+const puedeModificar = (folder: string, permisos: string[]) => PERMISOS[folder]?.some((permiso) => permisos.includes(permiso)) ?? false;
+
 type UploadFile = {
   name?: string;
   type?: string;
@@ -46,6 +54,9 @@ export async function POST(
 
     if (folder !== "consultas" && folder !== "pacientes") {
       return NextResponse.json({ error: "Esta carga de archivos solo está disponible para consultas y pacientes" }, { status: 400 });
+    }
+    if (!puedeModificar(folder, session.Permiso)) {
+      return NextResponse.json({ error: "No tienes permiso para agregar archivos" }, { status: 403 });
     }
 
     const formData = await request.formData();
@@ -92,6 +103,9 @@ export async function DELETE(
     // 2. Validar que la carpeta de origen/destino esté permitida
     if (!ALLOWED_FOLDERS.includes(folder)) {
       return NextResponse.json({ error: "Carpeta no válida" }, { status: 400 });
+    }
+    if (!puedeModificar(folder, session.Permiso)) {
+      return NextResponse.json({ error: "No tienes permiso para eliminar archivos" }, { status: 403 });
     }
 
     const payload = await request.json().catch(() => ({}));

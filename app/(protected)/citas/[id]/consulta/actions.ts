@@ -108,6 +108,7 @@ async function ajustarStockProductosConsulta(
  * Obtiene la consulta de una cita por ID de cita
  */
 export async function getConsultaByCitaId(citaId: string): Promise<Consulta | null> {
+  await requirePermission("ver_citas");
   try {
     const r = await prisma.consulta.findFirst({
       where: await tenantWhere<Prisma.ConsultaWhereInput>({ citaId }),
@@ -188,6 +189,7 @@ export async function getConsultaByCitaId(citaId: string): Promise<Consulta | nu
  * Obtiene una consulta por ID
  */
 export async function getConsultaById(id: string): Promise<Consulta | null> {
+  await requirePermission("ver_citas");
   try {
     const r = await prisma.consulta.findFirst({
       where: await tenantWhere<Prisma.ConsultaWhereInput>({ id }),
@@ -572,6 +574,7 @@ export async function getProductosActivos(): Promise<
  * Obtiene los datos de la cita para mostrar en la consulta
  */
 export async function getCitaParaConsulta(citaId: string) {
+  await requirePermission("ver_citas");
   try {
     const cita = await prisma.cita.findFirst({
       where: await tenantWhere<Prisma.CitaWhereInput>({ id: citaId }),
@@ -628,6 +631,7 @@ export async function getCitaParaConsulta(citaId: string) {
 
 /** Orden de cobro vigente de una consulta. Las anuladas no cuentan: después de anular se puede volver a cobrar. */
 export async function getOrdenActivaConsulta(consultaId: string): Promise<{ id: string; monto: number; estado: "PENDIENTE" | "PAGADA" } | null> {
+  await requirePermission("ver_citas");
   const orden = await prisma.ordenDeCobro.findFirst({
     where: await tenantWhere<Prisma.OrdenDeCobroWhereInput>({ consultaId, estado: { in: ["PENDIENTE", "PAGADA"] } }),
     select: { id: true, monto: true, estado: true },
@@ -638,6 +642,7 @@ export async function getOrdenActivaConsulta(consultaId: string): Promise<{ id: 
 }
 
 export async function getArchivosConsulta(consultaId: string) {
+  await requirePermission("ver_citas");
   return prisma.consultaArchivo.findMany({
     where: await tenantWhere<Prisma.ConsultaArchivoWhereInput>({ consultaId }),
     orderBy: { createAt: "desc" },

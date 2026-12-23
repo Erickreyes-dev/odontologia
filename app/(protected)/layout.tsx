@@ -76,7 +76,11 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const { t } = await getServerTranslator();
 
   if (!sesion) {
-    redirect("/");
+    redirect("/login");
+  }
+  // Con contraseña temporal no se usa el sistema hasta cambiarla.
+  if (sesion.DebeCambiar) {
+    redirect("/reset-password");
   }
 
 

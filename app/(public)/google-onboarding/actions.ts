@@ -1,10 +1,12 @@
 "use server";
 
+import { precioDelPeriodo } from "@/lib/precio-paquete";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
-import { TENANT_PERMISSIONS } from "@/lib/permission-catalog";
+import { asegurarPermisos, crearRolAdministrador } from "@/lib/rol-administrador";
 import { resolveCurrencyByCountry } from "@/lib/country-currency";
+import { buildTenantPublicUrl } from "@/lib/tenant-url";
 import { createSession, type UsuarioSesion } from "@/lib/session";
 import { headers } from "next/headers";
 import { resolveTenantSlugFromHost } from "@/lib/tenant-host";
@@ -73,19 +75,6 @@ function getPublicOnboardingReturnBaseUrl() {
     || "http://localhost:3000";
 
   return appUrl.replace(/\/$/, "");
-}
-
-function calculateAmountByPeriod(paquete: {
-  precio: unknown;
-  precioTrimestral: unknown;
-  precioSemestral: unknown;
-  precioAnual: unknown;
-}, periodoPlan: "mensual" | "trimestral" | "semestral" | "anual") {
-  const mensual = Number(paquete.precio ?? 0);
-  if (periodoPlan === "trimestral") return Number(paquete.precioTrimestral ?? mensual * 3);
-  if (periodoPlan === "semestral") return Number(paquete.precioSemestral ?? mensual * 6);
-  if (periodoPlan === "anual") return Number(paquete.precioAnual ?? mensual * 12);
-  return mensual;
 }
 
 async function preparePendingCheckout(params: {
@@ -231,7 +220,7 @@ export async function registerTenantWithGoogle(input: GoogleOnboardingInput): Pr
       };
 
       await createSession(payload);
-      return { success: true, tenantUrl: `https://${existingGoogleUser.tenant.slug}.medisoftcore.com`, alreadyExists: true };
+      return { success: true, tenantUrl: buildTenantPublicUrl(existingGoogleUser.tenant.slug), alreadyExists: true };
     }
     if (!input.packageId) return { success: false, error: "Selecciona un paquete para continuar" };
 
@@ -276,7 +265,7 @@ export async function registerTenantWithGoogle(input: GoogleOnboardingInput): Pr
     const tempPassword = await bcrypt.hash(`${identity.sub}-${Date.now()}`, 10);
 
     if (!canProvisionWithoutPayment) {
-      const monto = calculateAmountByPeriod(selectedPackage, input.periodoPlan);
+      const monto = precioDelPeriodo(selectedPackage, input.periodoPlan);
       const reusedPending = Boolean(existingPendingTenant && existingPendingTenant.usuarios.length === 0);
       const tenantPendingId = reusedPending
         ? existingPendingTenant!.id
@@ -342,6 +331,7 @@ export async function registerTenantWithGoogle(input: GoogleOnboardingInput): Pr
       return { success: true, requiresPayment: true, approveLink, reusedPending };
     }
 
+    const permisoIds = await asegurarPermisos();
     const result = await prisma.$transaction(async (tx) => {
       const trialEndsAt = trialConfigActivo && trialConfigDias > 0
         ? new Date(Date.now() + trialConfigDias * 24 * 60 * 60 * 1000)
@@ -370,34 +360,7 @@ export async function registerTenantWithGoogle(input: GoogleOnboardingInput): Pr
         },
       });
 
-      const permisos = [] as { id: string; nombre: string }[];
-      for (const permission of TENANT_PERMISSIONS) {
-        const created = await tx.permiso.upsert({
-          where: { nombre: permission.nombre },
-          update: { descripcion: permission.descripcion, activo: true },
-          create: {
-            id: randomUUID(),
-            nombre: permission.nombre,
-            descripcion: permission.descripcion,
-            activo: true,
-          },
-        });
-        permisos.push({ id: created.id, nombre: created.nombre });
-      }
-
-      const adminRole = await tx.rol.create({
-        data: {
-          id: randomUUID(),
-          tenantId: tenant.id,
-          nombre: "AdministradorTenant",
-          descripcion: "Administrador principal del tenant",
-          activo: true,
-        },
-      });
-
-      for (const permiso of permisos) {
-        await tx.rolPermiso.create({ data: { id: randomUUID(), rolId: adminRole.id, permisoId: permiso.id } });
-      }
+      const adminRole = await crearRolAdministrador(tx, tenant.id, permisoIds);
 
       const baseUser = usernameFromEmail(identity.email);
       let usuario = baseUser;
@@ -421,7 +384,7 @@ export async function registerTenantWithGoogle(input: GoogleOnboardingInput): Pr
         },
       });
 
-      return { tenant, user, adminRole, permisos };
+      return { tenant, user, adminRole };
     });
 
     const payload: UsuarioSesion = {
@@ -430,7 +393,7 @@ export async function registerTenantWithGoogle(input: GoogleOnboardingInput): Pr
       Rol: result.adminRole.nombre,
       IdRol: result.adminRole.id,
       IdEmpleado: null,
-      Permiso: result.permisos.map((p) => p.nombre),
+      Permiso: [],
       DebeCambiar: false,
       Puesto: "",
       PuestoId: "",
@@ -448,7 +411,7 @@ export async function registerTenantWithGoogle(input: GoogleOnboardingInput): Pr
 
     await createSession(payload);
 
-    return { success: true, tenantUrl: `https://${result.tenant.slug}.medisoftcore.com` };
+    return { success: true, tenantUrl: buildTenantPublicUrl(result.tenant.slug) };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : "No se pudo completar el registro" };
   }
@@ -494,7 +457,7 @@ export async function loginGoogleExistingTenant(credential: string): Promise<{ s
     };
 
     await createSession(payload);
-    return { success: true, exists: true, tenantUrl: `https://${existingGoogleUser.tenant.slug}.medisoftcore.com` };
+    return { success: true, exists: true, tenantUrl: buildTenantPublicUrl(existingGoogleUser.tenant.slug) };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : "No se pudo validar tu cuenta" };
   }
@@ -553,7 +516,7 @@ export async function finalizeGoogleOnboardingPayment(orderId: string, credentia
     };
 
     await createSession(payload);
-    return { success: true, tenantUrl: `https://${user.tenant.slug}.medisoftcore.com` };
+    return { success: true, tenantUrl: buildTenantPublicUrl(user.tenant.slug) };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : "No se pudo finalizar la activación de la clínica" };
   }

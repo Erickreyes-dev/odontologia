@@ -1,3 +1,5 @@
+import NoAcceso from "@/components/noAccess";
+import { tienePermiso } from "@/lib/authz";
 import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 import { getEstadoResultados } from "../actions";
 import { getContabilidadCurrency } from "../currency";
@@ -12,6 +14,8 @@ function MoneyRow({ l, v, b = false, className = "", currency }: RowProps & { cu
 }
 
 export default async function EstadoResultadosPage(props: { searchParams: Promise<{ month?: string; year?: string }> }) {
+  if (!(await tienePermiso("ver_contabilidad"))) return <NoAcceso />;
+
   const searchParams = await props.searchParams;
   const d = new Date();
   const month = Number(searchParams.month ?? d.getMonth() + 1);

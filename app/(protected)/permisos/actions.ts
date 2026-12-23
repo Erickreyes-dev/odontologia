@@ -1,6 +1,7 @@
 "use server";
 
 
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { TENANT_PERMISSIONS } from "@/lib/permission-catalog";
 
@@ -12,6 +13,7 @@ const tenantPermissionNames = TENANT_PERMISSIONS.map((permission) => permission.
  * Obtiene los permisos y los transforma a DTO
  */
 export async function getPermisos(): Promise<PermisoDTO[]> {
+  await requirePermission("ver_permisos", "crear_roles", "editar_roles");
   try {
     const permisos = await prisma.permiso.findMany({
       where: { activo: true, nombre: { in: tenantPermissionNames } },
@@ -31,6 +33,7 @@ export async function getPermisos(): Promise<PermisoDTO[]> {
   }
 }
 export async function getPermisosForRoles(): Promise<PermisosRol[]> {
+  await requirePermission("ver_permisos", "crear_roles", "editar_roles");
   try {
     const permisos = await prisma.permiso.findMany({
       where: { activo: true, nombre: { in: tenantPermissionNames } },

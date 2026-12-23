@@ -23,3 +23,9 @@ export async function requirePermission(...permissions: string[]) {
 
   return session;
 }
+
+/** Para las páginas: indica si la sesión tiene al menos uno de los permisos. */
+export async function tienePermiso(...permissions: string[]) {
+  const session = await getSession();
+  return permissions.some((permission) => session?.Permiso?.includes(permission));
+}

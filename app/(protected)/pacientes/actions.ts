@@ -38,6 +38,7 @@ export async function getPacientes({
   search?: string;
   filters?: Partial<Record<"identidad" | "nombre" | "telefono" | "fechaNacimiento" | "correo" | "genero" | "activo", string>>;
 }) {
+  await requirePermission("ver_pacientes");
   try {
     const where = await buildPacienteWhere(search, filters);
     const result = await paginate<PacienteListadoRecord, Prisma.PacienteWhereInput>({
@@ -191,6 +192,7 @@ async function buildPacienteWhere(
  * Obtiene solo los pacientes activos
  */
 export async function getPacientesActivos(): Promise<Paciente[]> {
+  await requirePermission("ver_pacientes", "crear_cotizaciones", "editar_cotizaciones", "crear_planes_tratamiento", "editar_planes_tratamiento");
     try {
         const records = await prisma.paciente.findMany({ where: await tenantWhere<Prisma.PacienteWhereInput>({ activo: true }) });
         return records.map(r => ({
@@ -247,6 +249,7 @@ export async function deletePaciente(id: string): Promise<{ success: true } | { 
  * Obtiene un paciente por ID
  */
 export async function getPacienteById(id: string): Promise<Paciente | null> {
+  await requirePermission("ver_pacientes", "editar_pacientes");
     try {
         const r = await prisma.paciente.findFirst({ where: await tenantWhere<Prisma.PacienteWhereInput>({ id }) });
         if (!r) return null;
@@ -517,6 +520,7 @@ export type ConstanciaMedicaResumen = {
 };
 
 export async function getConstanciasMedicasByPaciente(pacienteId: string): Promise<ConstanciaMedicaResumen[]> {
+  await requirePermission("ver_pacientes");
     try {
         if (!pacienteId) return [];
 
@@ -576,6 +580,7 @@ function parsePiezasTratadas(value: string | null): number[] {
 }
 
 export async function getConsultasResumenByPaciente(pacienteId: string): Promise<ConsultaResumen[]> {
+  await requirePermission("ver_pacientes");
     try {
         if (!pacienteId) return [];
 
@@ -769,6 +774,7 @@ function optionalBoolean(formData: FormData, key: string) {
 }
 
 export async function getExpedienteClinicoByPaciente(pacienteId: string): Promise<ExpedienteClinicoPaciente | null> {
+  await requirePermission("ver_pacientes");
     try {
         const expediente = await prisma.expedienteClinicoPaciente.findFirst({
             where: await tenantWhere<Prisma.ExpedienteClinicoPacienteWhereInput>({ pacienteId }),
@@ -811,6 +817,7 @@ export async function saveExpedienteClinicoPaciente(pacienteId: string, formData
 }
 
 export async function getArchivosPaciente(pacienteId: string) {
+  await requirePermission("ver_pacientes");
   return prisma.pacienteArchivo.findMany({
     where: await tenantWhere<Prisma.PacienteArchivoWhereInput>({ pacienteId }),
     orderBy: { createAt: "desc" },

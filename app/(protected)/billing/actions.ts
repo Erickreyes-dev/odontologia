@@ -1,5 +1,6 @@
 "use server";
 
+import { precioDelPeriodo } from "@/lib/precio-paquete";
 import { requirePermission } from "@/lib/authz";
 import { getSession } from "@/auth";
 import { prisma } from "@/lib/prisma";
@@ -70,19 +71,6 @@ export async function getTenantBilling() {
   };
 }
 
-function calculateAmountByPeriod(paquete: {
-  precio: unknown;
-  precioTrimestral: unknown;
-  precioSemestral: unknown;
-  precioAnual: unknown;
-}, periodoPlan: "mensual" | "trimestral" | "semestral" | "anual") {
-  const mensual = Number(paquete.precio ?? 0);
-  if (periodoPlan === "trimestral") return Number(paquete.precioTrimestral ?? mensual * 3);
-  if (periodoPlan === "semestral") return Number(paquete.precioSemestral ?? mensual * 6);
-  if (periodoPlan === "anual") return Number(paquete.precioAnual ?? mensual * 12);
-  return mensual;
-}
-
 export async function createPaypalSdkOrderForPlan(
   periodoPlan: "mensual" | "trimestral" | "semestral" | "anual",
   selectedPaqueteId?: string,
@@ -106,7 +94,7 @@ export async function createPaypalSdkOrderForPlan(
   if (!paqueteToCharge) return { success: false as const, error: "No hay paquete activo para cobrar" };
 
   try {
-    const monto = calculateAmountByPeriod(paqueteToCharge, periodoPlan);
+    const monto = precioDelPeriodo(paqueteToCharge, periodoPlan);
     const cardHolder = cardHolderName?.trim();
     const order = await createPaypalOrder(monto, `Plan ${paqueteToCharge.nombre} (${periodoPlan})`, tenant.slug, {
       customId: cardHolder ? `holder:${cardHolder.slice(0, 60)}` : undefined,

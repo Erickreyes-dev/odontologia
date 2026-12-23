@@ -1,3 +1,4 @@
+import { escaparHtml } from "@/lib/escapar-html";
 import { formatInTimeZone } from "date-fns-tz";
 import { es } from "date-fns/locale";
 import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
@@ -179,10 +180,10 @@ export function generatePublicAppointmentRequestEmailHtml(params: {
     `<p>Se registró una nueva solicitud para agenda de cita.</p>
      <table style="width:100%; border-collapse:collapse; margin:16px 0;">
       <tr><td style="padding:8px 0; color:#334155;"><strong>Fecha solicitada:</strong></td><td>${fecha}</td></tr>
-      <tr><td style="padding:8px 0; color:#334155;"><strong>Paciente:</strong></td><td>${params.nombrePaciente}</td></tr>
-      <tr><td style="padding:8px 0; color:#334155;"><strong>Teléfono:</strong></td><td>${params.telefonoPaciente}</td></tr>
-      <tr><td style="padding:8px 0; color:#334155;"><strong>Correo:</strong></td><td>${params.correoPaciente}</td></tr>
-      <tr><td style="padding:8px 0; color:#334155;"><strong>Motivo:</strong></td><td>${params.motivo}</td></tr>
+      <tr><td style="padding:8px 0; color:#334155;"><strong>Paciente:</strong></td><td>${escaparHtml(params.nombrePaciente)}</td></tr>
+      <tr><td style="padding:8px 0; color:#334155;"><strong>Teléfono:</strong></td><td>${escaparHtml(params.telefonoPaciente)}</td></tr>
+      <tr><td style="padding:8px 0; color:#334155;"><strong>Correo:</strong></td><td>${escaparHtml(params.correoPaciente)}</td></tr>
+      <tr><td style="padding:8px 0; color:#334155;"><strong>Motivo:</strong></td><td>${escaparHtml(params.motivo)}</td></tr>
      </table>
      <p>Se recomienda contactar al paciente para confirmar horario y disponibilidad médica.</p>`,
     params.clinicLogoBase64,

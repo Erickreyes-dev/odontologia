@@ -1,5 +1,6 @@
 "use client";
 
+import { precioDelPeriodo } from "@/lib/precio-paquete";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -47,14 +48,6 @@ function normalizeSlug(input: string) {
     .trim()
     .replace(/\s+/g, "-")
     .slice(0, 50);
-}
-
-function getPrice(pkg: PackageOption, period: Period) {
-  const monthly = Number(pkg.precio ?? 0);
-  if (period === "trimestral") return Number(pkg.precioTrimestral ?? monthly * 3);
-  if (period === "semestral") return Number(pkg.precioSemestral ?? monthly * 6);
-  if (period === "anual") return Number(pkg.precioAnual ?? monthly * 12);
-  return monthly;
 }
 
 export function RegistroClinicaWizard({ activePackages }: { activePackages: PackageOption[] }) {
@@ -527,7 +520,7 @@ export function RegistroClinicaWizard({ activePackages }: { activePackages: Pack
           <div className="rounded-xl border border-slate-700 bg-slate-950/40 p-4">
             <p className="flex items-center gap-2 text-base font-semibold text-white"><Stethoscope className="h-4 w-4 text-cyan-300" /> {selectedPackage?.nombre ?? "Sin paquete"}</p>
             <p className="mt-1 text-slate-400">{selectedPackage?.descripcion || "Configurado desde root del sistema"}</p>
-            <p className="mt-3 text-2xl font-bold text-cyan-300">USD {selectedPackage ? getPrice(selectedPackage, periodoPlan).toLocaleString("en-US") : "0"}</p>
+            <p className="mt-3 text-2xl font-bold text-cyan-300">USD {selectedPackage ? precioDelPeriodo(selectedPackage, periodoPlan).toLocaleString("en-US") : "0"}</p>
             <p className="text-xs text-slate-400">{periodLabels[periodoPlan]}</p>
             <p className="mt-2 text-xs text-slate-400">Usuarios incluidos: {selectedPackage?.maxUsuarios ?? 0}</p>
           </div>

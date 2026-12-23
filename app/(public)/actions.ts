@@ -6,7 +6,11 @@ import { EmailService } from "@/lib/sendEmail";
 import { prisma } from "@/lib/prisma";
 import { headers } from "next/headers";
 import { generatePublicAppointmentRequestEmailHtml } from "@/lib/templates/clinical-notifications";
+import { escaparHtml } from "@/lib/escapar-html";
+import { anotarIntento, limitePorDireccion, minutosDeEspera } from "@/lib/intentos";
 import { requestPasswordReset } from "./forgot-password/actions";
+
+const DEMASIADAS = "Recibimos varias solicitudes seguidas. Intenta de nuevo en unos minutos.";
 
 export interface RequestAccessFormState {
   status: "idle" | "success" | "error";
@@ -55,6 +59,10 @@ export async function requestAccessAction(_: RequestAccessFormState, formData: F
     };
   }
 
+  const limites = await limitePorDireccion("solicitar-acceso", 5, 15);
+  if (minutosDeEspera(limites)) return { status: "error", message: DEMASIADAS };
+  anotarIntento(limites);
+
   try {
     const emailService = new EmailService();
 
@@ -64,9 +72,9 @@ export async function requestAccessAction(_: RequestAccessFormState, formData: F
       text: `Nombre: ${cleanName}\nCorreo: ${cleanEmail}\nTeléfono: ${cleanPhone}`,
       html: `
         <h2>Nueva solicitud de acceso</h2>
-        <p><strong>Nombre:</strong> ${cleanName}</p>
-        <p><strong>Correo:</strong> ${cleanEmail}</p>
-        <p><strong>Teléfono:</strong> ${cleanPhone}</p>
+        <p><strong>Nombre:</strong> ${escaparHtml(cleanName)}</p>
+        <p><strong>Correo:</strong> ${escaparHtml(cleanEmail)}</p>
+        <p><strong>Teléfono:</strong> ${escaparHtml(cleanPhone)}</p>
       `,
     });
 
@@ -144,9 +152,13 @@ export async function requestTenantAppointmentAction(
     };
   }
 
+  const limites = await limitePorDireccion(`solicitar-cita:${tenantSlug}`, 6, 15);
+  if (minutosDeEspera(limites)) return { status: "error", message: DEMASIADAS };
+  anotarIntento(limites);
+
   try {
     const tenant = await prisma.tenant.findUnique({
-      where: { slug: tenantSlug },
+      where: { slug: tenantSlug, activo: true },
       select: {
         id: true,
         nombre: true,

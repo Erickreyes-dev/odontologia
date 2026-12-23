@@ -32,7 +32,6 @@ export default async function EditMedico(props: { params: Promise<{ id: string }
     profesionId: medico.profesionId,
     activo: medico.activo,
   };
-  console.log("🚀 ~ EditMedico ~ initialData:", initialData)
 
   return (
     <div>

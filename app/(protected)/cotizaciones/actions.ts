@@ -21,6 +21,7 @@ import { getTenantCurrency } from "@/lib/tenant-currency";
  * Obtiene todas las cotizaciones
  */
 export async function getCotizaciones(): Promise<Cotizacion[]> {
+  await requirePermission("ver_cotizaciones");
   try {
     const records = await prisma.cotizacion.findMany({
       where: await tenantWhere<Prisma.CotizacionWhereInput>(),
@@ -65,6 +66,7 @@ export async function getCotizaciones(): Promise<Cotizacion[]> {
 export async function getCotizacionesByPaciente(
   pacienteId: string
 ): Promise<Cotizacion[]> {
+  await requirePermission("ver_cotizaciones", "ver_pacientes");
   try {
     const records = await prisma.cotizacion.findMany({
       where: await tenantWhere<Prisma.CotizacionWhereInput>({ pacienteId }),
@@ -109,6 +111,7 @@ export async function getCotizacionesByPaciente(
 export async function getCotizacionById(
   id: string
 ): Promise<Cotizacion | null> {
+  await requirePermission("ver_cotizaciones", "editar_cotizaciones");
   try {
     const r = await prisma.cotizacion.findFirst({
       where: await tenantWhere<Prisma.CotizacionWhereInput>({ id }),

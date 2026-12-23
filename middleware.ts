@@ -223,6 +223,11 @@ export async function middleware(req: NextRequest) {
     "/puestos",
     "/profesiones",
     "/promociones",
+    "/contabilidad",
+    "/reporteria",
+    "/reservaciones-citas",
+    "/mantenimiento",
+    "/whatsapp",
     "/profile",
     "/mi-clinica",
     "/ajustes",
@@ -252,6 +257,14 @@ export async function middleware(req: NextRequest) {
     const status = resolveSubscriptionStatusFromPayload(payload) ?? payload?.SubscriptionStatus;
 
     if (status && status !== "vigente") {
+      // Se comprueba contra la base y, si ya pagó, se renueva la sesión y sigue a donde iba.
+      if (req.method === "GET") {
+        const renovarUrl = req.nextUrl.clone();
+        renovarUrl.pathname = "/api/sesion/renovar";
+        renovarUrl.search = "";
+        renovarUrl.searchParams.set("volver", path + req.nextUrl.search);
+        return NextResponse.redirect(renovarUrl);
+      }
       const billingUrl = req.nextUrl.clone();
       billingUrl.pathname = "/billing";
       billingUrl.search = "";
@@ -260,6 +273,7 @@ export async function middleware(req: NextRequest) {
     }
   }
 
+  // Primera barrera. La página y cada acción vuelven a comprobarlo contra la base.
   if (path.startsWith("/dashboard-admin")) {
     const permisos = await getSessionPermissions(req);
 

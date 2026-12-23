@@ -4,13 +4,15 @@ import bcrypt from "bcryptjs";
 import { randomBytes, randomUUID } from "crypto";
 import { addHours, isAfter } from "date-fns";
 import { headers } from "next/headers";
-import { TENANT_PERMISSIONS } from "@/lib/permission-catalog";
+import { asegurarPermisos, crearRolAdministrador } from "@/lib/rol-administrador";
 import { prisma } from "@/lib/prisma";
 import { EmailService } from "@/lib/sendEmail";
 import { generateRegistrationVerificationEmailHtml } from "@/lib/templates/verifyRegistrationEmail";
 import { generateRootTenantRegistrationNotificationHtml } from "@/lib/templates/rootTenantRegistrationNotificationEmail";
 import { resolveCurrencyByCountry } from "@/lib/country-currency";
 import { calculateExpirationDateByPlan } from "@/lib/subscription-status";
+import { anotarIntento, limitePorDireccion, minutosDeEspera } from "@/lib/intentos";
+import { buildTenantPublicUrl, origenConfiable } from "@/lib/tenant-url";
 
 const TOKEN_TTL_HOURS = 2;
 
@@ -28,16 +30,6 @@ function normalizeSlug(input: string) {
     .slice(0, 50);
 }
 
-async function resolveCurrentOriginFromRequest() {
-  const headerList = await headers();
-  const host = headerList.get("x-forwarded-host") ?? headerList.get("host");
-  const proto = headerList.get("x-forwarded-proto") ?? "http";
-
-  if (host) return `${proto}://${host}`;
-
-  return process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-}
-
 function usernameFromEmail(email: string) {
   return email.split("@")[0].slice(0, 50);
 }
@@ -47,6 +39,11 @@ export async function requestEmailRegistrationVerification(rawEmail: string) {
   if (!email || !email.includes("@")) {
     return { success: false, error: "Ingresa un correo válido" } as const;
   }
+
+  const limites = [{ clave: `registro:${email}`, maximo: 4, minutos: 30 }, ...(await limitePorDireccion("registro", 12, 30))];
+  const espera = minutosDeEspera(limites);
+  if (espera) return { success: false, error: `Ya te enviamos varios correos. Revisa tu bandeja o espera ${espera} min.` } as const;
+  anotarIntento(limites);
 
   const alreadyExists = await prisma.usuarios.findFirst({
     where: {
@@ -73,7 +70,7 @@ export async function requestEmailRegistrationVerification(rawEmail: string) {
     },
   });
 
-  const baseUrl = await resolveCurrentOriginFromRequest();
+  const baseUrl = origenConfiable((await headers()).get("host"));
   const verificationLink = `${baseUrl}/registro-clinica?emailToken=${encodeURIComponent(token)}`;
   const emailService = new EmailService();
 
@@ -159,6 +156,7 @@ export async function registerTenantWithEmail(input: {
   const currency = resolveCurrencyByCountry(input.paisCodigo);
   const hashedPassword = await bcrypt.hash(input.password, 10);
 
+  const permisoIds = await asegurarPermisos();
   const created = await prisma.$transaction(async (tx) => {
     const trialEndsAt = new Date(Date.now() + trialConfigDias * 24 * 60 * 60 * 1000);
 
@@ -185,34 +183,7 @@ export async function registerTenantWithEmail(input: {
       },
     });
 
-    const permisos = [] as { id: string; nombre: string }[];
-    for (const permission of TENANT_PERMISSIONS) {
-      const createdPermiso = await tx.permiso.upsert({
-        where: { nombre: permission.nombre },
-        update: { descripcion: permission.descripcion, activo: true },
-        create: {
-          id: randomUUID(),
-          nombre: permission.nombre,
-          descripcion: permission.descripcion,
-          activo: true,
-        },
-      });
-      permisos.push({ id: createdPermiso.id, nombre: createdPermiso.nombre });
-    }
-
-    const adminRole = await tx.rol.create({
-      data: {
-        id: randomUUID(),
-        tenantId: tenant.id,
-        nombre: "AdministradorTenant",
-        descripcion: "Administrador principal del tenant",
-        activo: true,
-      },
-    });
-
-    for (const permiso of permisos) {
-      await tx.rolPermiso.create({ data: { id: randomUUID(), rolId: adminRole.id, permisoId: permiso.id } });
-    }
+    const adminRole = await crearRolAdministrador(tx, tenant.id, permisoIds);
 
     const baseUser = usernameFromEmail(verification.email);
     let usuario = baseUser;
@@ -242,7 +213,7 @@ export async function registerTenantWithEmail(input: {
     });
 
     return {
-      tenantUrl: `https://${tenant.slug}.medisoftcore.com`,
+      tenantUrl: buildTenantPublicUrl(tenant.slug),
       username: user.usuario,
       tenantSlug: tenant.slug,
       planNombre: selectedPackage.nombre,

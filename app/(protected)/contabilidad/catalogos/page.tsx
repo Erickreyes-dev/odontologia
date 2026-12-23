@@ -1,7 +1,11 @@
+import NoAcceso from "@/components/noAccess";
+import { tienePermiso } from "@/lib/authz";
 import { getAccountingCatalogs } from "../actions";
 import { DescripcionEgresoForm, ImpuestoEstadoResultadosForm, TipoEgresoForm, TipoIngresoForm } from "./components/catalogos-forms";
 
 export default async function CatalogosPage() {
+  if (!(await tienePermiso("ver_contabilidad"))) return <NoAcceso />;
+
   const c = await getAccountingCatalogs();
 
   return (

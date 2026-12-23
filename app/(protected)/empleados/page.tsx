@@ -8,15 +8,13 @@ import { DataTable } from "./components/data-table";
 import EmployeeListMobile from "./components/employee-list-mobile";
 
 export default async function Empleados() {
-
-
   const permisos = await getSessionPermisos();
-
-  const data = await getEmpleados();
 
   if (!permisos?.includes("ver_empleados")) {
     return <NoAcceso />;
   }
+
+  const data = await getEmpleados();
 
   return (
     <div className="container mx-auto py-2">

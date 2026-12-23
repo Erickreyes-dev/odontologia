@@ -1,355 +1,271 @@
 "use server";
 
-import { getSession } from "@/auth";
-import { requirePermission } from "@/lib/authz";
-import { prisma } from "@/lib/prisma";
-import { buildTenantLoginUrl } from "@/lib/tenant-url";
-import { TENANT_PERMISSIONS } from "@/lib/permission-catalog";
 import bcrypt from "bcryptjs";
-import { randomBytes, randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
-import { TenantCreateInput, TenantPlanUpdateInput, tenantCreateSchema, tenantPlanUpdateSchema } from "./schema";
+import { requirePermission } from "@/lib/authz";
+import { claveTemporal } from "@/lib/clave-temporal";
 import { resolveCurrencyByCountry } from "@/lib/country-currency";
+import { instante } from "@/lib/fecha-clinica";
+import { Prisma } from "@/lib/generated/prisma";
+import { mensajeDeError } from "@/lib/mensaje-error";
+import { prisma, prismaSinBitacora } from "@/lib/prisma";
+import { asegurarPermisos, crearRolAdministrador } from "@/lib/rol-administrador";
+import { deleteTenantFileFromS3 } from "@/lib/s3";
 import { calculateExpirationDateByPlan, resolveSubscriptionStatus } from "@/lib/subscription-status";
+import { buildTenantLoginUrl } from "@/lib/tenant-url";
+import { getZonaClinica } from "@/lib/zona-clinica";
+import { nuevaClinicaSchema, planClinicaSchema, type NuevaClinica, type PlanClinica } from "./schema";
 
-function calculatePackageAmountByPeriod(
-  paquete: {
-    precio: unknown;
-    precioTrimestral: unknown;
-    precioSemestral: unknown;
-    precioAnual: unknown;
-  },
-  periodoPlan: string,
-) {
-  const mensual = Number(paquete.precio ?? 0);
-  if (periodoPlan === "trimestral") return Number(paquete.precioTrimestral ?? mensual * 3);
-  if (periodoPlan === "semestral") return Number(paquete.precioSemestral ?? mensual * 6);
-  if (periodoPlan === "anual") return Number(paquete.precioAnual ?? mensual * 12);
-  return mensual;
+type Resultado<T = object> = ({ success: true } & T) | { success: false; error: string };
+
+function actualizarPantallas(id?: string) {
+  revalidatePath("/tenants");
+  revalidatePath("/dashboard-admin");
+  if (id) revalidatePath(`/tenants/${id}`);
 }
 
-export async function getTenantsData() {
-  await requirePermission("ver_tenants");
-
-  const [paquetes, tenants, paidInvoices, pendingInvoices, pendingInvoiceTenants] = await Promise.all([
-    prisma.paquete.findMany({ where: { activo: true }, orderBy: { nombre: "asc" } }),
-    prisma.tenant.findMany({
-      take: 30,
-      orderBy: { createAt: "desc" },
-      include: {
-        paquete: true,
-        _count: { select: { usuarios: true, pacientes: true, roles: true } },
-      },
-    }),
-    prisma.tenantInvoice.aggregate({
-      _sum: { total: true, monto: true },
-      _count: { _all: true },
-      where: { estado: "pagada" },
-    }),
-    prisma.tenantInvoice.aggregate({
-      _sum: { total: true, monto: true },
-      _count: { _all: true },
-      where: { estado: "pendiente" },
-    }),
-    prisma.tenantInvoice.findMany({
-      where: { estado: "pendiente" },
-      select: { tenantId: true },
-      distinct: ["tenantId"],
-    }),
-  ]);
-
-  const pendingTenantIds = new Set(pendingInvoiceTenants.map((invoice) => invoice.tenantId));
-  const now = new Date();
-
-  const missingPendingTenants = tenants.filter((tenant) => {
-    const hasPendingInvoice = pendingTenantIds.has(tenant.id);
-    const isTrialActive = tenant.trialEndsAt ? new Date(tenant.trialEndsAt) > now : false;
-    const isDueNow = tenant.proximoPago ? new Date(tenant.proximoPago) <= now : false;
-
-    return tenant.activo && !isTrialActive && isDueNow && !hasPendingInvoice && Boolean(tenant.paquete);
-  });
-
-  const missingPendingAmount = missingPendingTenants.reduce((total, tenant) => {
-    if (!tenant.paquete) return total;
-    return total + calculatePackageAmountByPeriod(tenant.paquete, tenant.periodoPlan);
-  }, 0);
-
-  const allPendingTenantIds = new Set([...pendingTenantIds, ...missingPendingTenants.map((tenant) => tenant.id)]);
-  const tenantsConPagoPendiente = tenants
-    .filter((tenant) => allPendingTenantIds.has(tenant.id))
-    .map((tenant) => ({
-      id: tenant.id,
-      nombre: tenant.nombre,
-      slug: tenant.slug,
-      proximoPago: tenant.proximoPago,
-      contactoCorreo: tenant.contactoCorreo,
-    }));
-
-  return {
-    paquetes,
-    tenants,
-    tenantsConPagoPendiente,
-    metrics: {
-      paidCount: paidInvoices._count._all,
-      pendingCount: pendingInvoices._count._all + missingPendingTenants.length,
-      ingresosTotales: Number(paidInvoices._sum.total ?? paidInvoices._sum.monto ?? 0),
-      ingresosPendientes: Number(pendingInvoices._sum.total ?? pendingInvoices._sum.monto ?? 0) + missingPendingAmount,
-    },
-  };
-}
-
-export async function createTenant(
-  input: TenantCreateInput,
-): Promise<{ success: true; adminPassword: string; loginUrl: string } | { success: false; error: string }> {
+/** Crea la clínica con su primer administrador. La contraseña temporal se devuelve una sola vez. */
+export async function crearClinica(input: NuevaClinica): Promise<Resultado<{ id: string; usuario: string; clave: string; url: string }>> {
   try {
-    const session = await getSession();
-    if (!session?.Permiso?.includes("gestionar_tenants")) {
-      return { success: false, error: "No tiene permisos para crear tenants" };
-    }
+    await requirePermission("gestionar_tenants");
+    const datos = nuevaClinicaSchema.parse(input);
 
-    const parsed = tenantCreateSchema.safeParse(input);
-    if (!parsed.success) {
-      return { success: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
-    }
+    const [paquete, ocupada] = await Promise.all([
+      prisma.paquete.findFirst({ where: { id: datos.paqueteId, activo: true } }),
+      prisma.tenant.count({ where: { slug: datos.slug } }),
+    ]);
+    if (!paquete) return { success: false, error: "Ese paquete ya no está disponible." };
+    if (ocupada) return { success: false, error: "Esa dirección web ya la usa otra clínica." };
 
-    const data = parsed.data;
-    const paquete = await prisma.paquete.findUnique({ where: { id: data.paqueteId } });
-    if (!paquete || !paquete.activo) {
-      return { success: false, error: "El paquete seleccionado no está disponible" };
-    }
+    const id = randomUUID();
+    const clave = claveTemporal();
+    const contrasena = await bcrypt.hash(clave, 10);
+    const permisoIds = await asegurarPermisos();
+    const finPrueba = paquete.trialActivo && paquete.trialDias > 0 ? new Date(Date.now() + paquete.trialDias * 86_400_000) : null;
+    const vence = finPrueba ?? calculateExpirationDateByPlan(datos.periodoPlan);
 
-    const tenantSlugExists = await prisma.tenant.findUnique({ where: { slug: data.slug } });
-    if (tenantSlugExists) {
-      return { success: false, error: "Ya existe un tenant con ese slug" };
-    }
-
-    const adminPassword = data.adminPassword?.trim().length
-      ? data.adminPassword
-      : randomBytes(9).toString("base64").slice(0, 12);
-
-    await prisma.$transaction(async (tx) => {
-      const trialEndsAt = paquete.trialActivo && paquete.trialDias > 0
-        ? new Date(Date.now() + paquete.trialDias * 24 * 60 * 60 * 1000)
-        : null;
-
-      const tenant = await tx.tenant.create({
-        data: {
-          id: randomUUID(),
-          nombre: data.nombre,
-          slug: data.slug,
-          plan: paquete.nombre,
-          paqueteId: paquete.id,
-          maxUsuarios: paquete.maxUsuarios,
-          periodoPlan: data.periodoPlan,
-          proximoPago: calculateExpirationDateByPlan(data.periodoPlan),
-          contactoNombre: data.adminNombre,
-          contactoCorreo: data.adminCorreo,
-          paisCodigo: "HN",
-          monedaCodigo: "HNL",
-          trialEndsAt,
-          fechaExpiracion: trialEndsAt ?? calculateExpirationDateByPlan(data.periodoPlan),
-          estado: resolveSubscriptionStatus({ tenantActivo: true, trialEndsAt, fechaExpiracion: trialEndsAt ?? calculateExpirationDateByPlan(data.periodoPlan) }),
-          activo: true,
-        },
-      });
-
-      const tenantPermisos: { id: string; nombre: string }[] = [];
-      for (const permission of TENANT_PERMISSIONS) {
-        const created = await tx.permiso.create({
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.tenant.create({
           data: {
-            id: randomUUID(),
-            nombre: permission.nombre,
-            descripcion: permission.descripcion,
+            id,
+            nombre: datos.nombre,
+            slug: datos.slug,
+            plan: paquete.nombre.slice(0, 30),
+            paqueteId: paquete.id,
+            maxUsuarios: paquete.maxUsuarios,
+            periodoPlan: datos.periodoPlan,
+            contactoNombre: datos.adminNombre,
+            contactoCorreo: datos.adminCorreo,
+            paisCodigo: datos.paisCodigo.toUpperCase(),
+            monedaCodigo: resolveCurrencyByCountry(datos.paisCodigo).currency,
+            trialEndsAt: finPrueba,
+            fechaExpiracion: vence,
+            proximoPago: vence,
+            estado: "vigente",
             activo: true,
           },
         });
-        tenantPermisos.push({ id: created.id, nombre: created.nombre });
-      }
-
-      const adminRole = await tx.rol.create({
-        data: {
-          id: randomUUID(),
-          tenantId: tenant.id,
-          nombre: "AdministradorTenant",
-          descripcion: "Administrador principal del tenant",
-          activo: true,
-        },
-      });
-
-      for (const permiso of tenantPermisos) {
-        await tx.rolPermiso.create({
+        const rol = await crearRolAdministrador(tx, id, permisoIds);
+        await tx.usuarios.create({
           data: {
             id: randomUUID(),
-            rolId: adminRole.id,
-            permisoId: permiso.id,
+            tenantId: id,
+            usuario: datos.adminUsuario,
+            // Sin correo, esta persona no podría recuperar su contraseña ni entrar con Google.
+            correo: datos.adminCorreo,
+            contrasena,
+            rol_id: rol.id,
+            activo: true,
+            DebeCambiarPassword: true,
           },
         });
-      }
+      },
+      { timeout: 20_000 },
+    );
 
-      const adminExists = await tx.usuarios.findFirst({
-        where: { tenantId: tenant.id, usuario: data.adminUsuario },
-      });
-      if (adminExists) throw new Error("El usuario admin del tenant ya existe");
-
-      await tx.usuarios.create({
-        data: {
-          id: randomUUID(),
-          tenantId: tenant.id,
-          usuario: data.adminUsuario,
-          contrasena: await bcrypt.hash(adminPassword, 10),
-          empleado_id: null,
-          rol_id: adminRole.id,
-          activo: true,
-          DebeCambiarPassword: true,
-        },
-      });
-
-    });
-
-    revalidatePath("/tenants");
-    revalidatePath("/dashboard-admin");
-    return { success: true, adminPassword, loginUrl: buildTenantLoginUrl(data.slug) };
+    actualizarPantallas();
+    return { success: true, id, usuario: datos.adminUsuario, clave, url: buildTenantLoginUrl(datos.slug) };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "Error creando tenant" };
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { success: false, error: "Esa dirección web ya la usa otra clínica." };
+    }
+    console.error("Error al crear la clínica:", error);
+    return { success: false, error: mensajeDeError(error, "No se pudo crear la clínica. Intenta de nuevo.") };
   }
 }
 
-export async function updateTenantPlan(
-  input: TenantPlanUpdateInput,
-): Promise<{ success: true } | { success: false; error: string }> {
+/** Cambia el paquete y hasta cuándo tiene acceso. El estado sale siempre de la fecha: no se escribe a mano. */
+export async function guardarPlanClinica(input: PlanClinica): Promise<Resultado<{ aviso?: string }>> {
   try {
-    const session = await getSession();
-    if (!session?.Permiso?.includes("gestionar_tenants")) {
-      return { success: false, error: "No tiene permisos para editar tenants" };
+    const session = await requirePermission("gestionar_tenants");
+    const datos = planClinicaSchema.parse(input);
+
+    const [clinica, paquete, usuarios] = await Promise.all([
+      prisma.tenant.findUnique({ where: { id: datos.id }, select: { id: true, activo: true, paqueteId: true } }),
+      prisma.paquete.findUnique({ where: { id: datos.paqueteId } }),
+      prisma.usuarios.count({ where: { tenantId: datos.id, activo: true } }),
+    ]);
+    if (!clinica) return { success: false, error: "La clínica ya no existe." };
+    if (!paquete || (!paquete.activo && paquete.id !== clinica.paqueteId)) return { success: false, error: "Ese paquete ya no está disponible." };
+
+    const vence = instante(datos.vence, "23:59:59", await getZonaClinica());
+    if (clinica.id === session.TenantId && vence <= new Date()) {
+      return { success: false, error: "Es la clínica que administra el sitio: su fecha no puede quedar vencida." };
     }
 
-    const parsed = tenantPlanUpdateSchema.safeParse(input);
-    if (!parsed.success) {
-      return { success: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
-    }
-
-    const data = parsed.data;
-    const paquete = await prisma.paquete.findUnique({ where: { id: data.paqueteId } });
-    if (!paquete || !paquete.activo) {
-      return { success: false, error: "El paquete seleccionado no está disponible" };
-    }
-
-    const tenant = await prisma.tenant.findUnique({ where: { id: data.tenantId }, select: { paisCodigo: true } });
-
-    await prisma.$transaction(async (tx) => {
-      await tx.tenant.update({
-        where: { id: data.tenantId },
-        data: {
-          paqueteId: paquete.id,
-          plan: paquete.nombre,
-          maxUsuarios: paquete.maxUsuarios,
-          periodoPlan: data.periodoPlan,
-          proximoPago: calculateExpirationDateByPlan(data.periodoPlan),
-          fechaExpiracion: data.fechaExpiracion,
-          estado: data.estado,
-          monedaCodigo: resolveCurrencyByCountry(tenant?.paisCodigo).currency,
-        },
-      });
-
+    const trialEndsAt = datos.enPrueba ? vence : null;
+    await prisma.tenant.update({
+      where: { id: clinica.id },
+      data: {
+        paqueteId: paquete.id,
+        plan: paquete.nombre.slice(0, 30),
+        maxUsuarios: paquete.maxUsuarios,
+        periodoPlan: datos.periodoPlan,
+        trialEndsAt,
+        fechaExpiracion: vence,
+        proximoPago: vence,
+        ...(clinica.activo ? { estado: resolveSubscriptionStatus({ tenantActivo: true, trialEndsAt, fechaExpiracion: vence }) } : {}),
+      },
     });
 
-    revalidatePath("/tenants");
-    return { success: true };
+    actualizarPantallas(clinica.id);
+    return usuarios > paquete.maxUsuarios
+      ? { success: true, aviso: `Plan guardado. Tiene ${usuarios} usuarios activos y este paquete permite ${paquete.maxUsuarios}: no podrá agregar más.` }
+      : { success: true };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "No se pudo actualizar el plan" };
+    console.error("Error al guardar el plan:", error);
+    return { success: false, error: mensajeDeError(error, "No se pudo guardar el plan. Intenta de nuevo.") };
   }
 }
 
-export async function deleteTenant(
-  tenantId: string,
-): Promise<{ success: true } | { success: false; error: string }> {
+/** Desactivar corta el acceso de todas las personas de la clínica en segundos. No borra nada. */
+export async function cambiarEstadoClinica(id: string, activo: boolean): Promise<Resultado> {
   try {
-    const session = await getSession();
-    if (!session?.Permiso?.includes("gestionar_tenants")) {
-      return { success: false, error: "No tiene permisos para eliminar tenants" };
-    }
+    const session = await requirePermission("gestionar_tenants");
+    if (id === session.TenantId) return { success: false, error: "Es la clínica que administra el sitio: no se puede desactivar." };
 
-    await prisma.$transaction(async (tx) => {
-      await tx.rolPermiso.deleteMany({
-        where: {
-          OR: [
-            { rol: { tenantId } },
-          ],
-        },
-      });
-      await tx.medicoServicio.deleteMany({
-        where: {
-          OR: [
-            { medico: { tenantId } },
-            { servicio: { tenantId } },
-          ],
-        },
-      });
+    const clinica = await prisma.tenant.findUnique({ where: { id }, select: { trialEndsAt: true, fechaExpiracion: true, proximoPago: true } });
+    if (!clinica) return { success: false, error: "La clínica ya no existe." };
 
-      await tx.reciboDetalle.deleteMany({ where: { tenantId } });
-      await tx.recibo.deleteMany({ where: { tenantId } });
-      await tx.cuotaFinanciamiento.deleteMany({ where: { tenantId } });
-      await tx.pago.deleteMany({ where: { tenantId } });
-      await tx.ordenDeCobro.deleteMany({ where: { tenantId } });
-      await tx.consultaServicio.deleteMany({ where: { tenantId } });
-      await tx.consultaProducto.deleteMany({ where: { tenantId } });
-      await tx.planEtapaServicio.deleteMany({ where: { tenantId } });
-      await tx.seguimiento.deleteMany({ where: { tenantId } });
-      await tx.planEtapa.deleteMany({ where: { tenantId } });
-      await tx.consulta.deleteMany({ where: { tenantId } });
-      await tx.cita.deleteMany({ where: { tenantId } });
-      await tx.constanciaMedica.deleteMany({ where: { tenantId } });
-      await tx.financiamiento.deleteMany({ where: { tenantId } });
-      await tx.planTratamiento.deleteMany({ where: { tenantId } });
-      await tx.cotizacionServicio.deleteMany({ where: { tenantId } });
-      await tx.cotizacion.deleteMany({ where: { tenantId } });
-      await tx.promocionServicio.deleteMany({ where: { tenantId } });
-      await tx.promocion.deleteMany({ where: { tenantId } });
-      await tx.producto.deleteMany({ where: { tenantId } });
-      await tx.servicio.deleteMany({ where: { tenantId } });
-      await tx.consultorio.deleteMany({ where: { tenantId } });
-      await tx.medico.deleteMany({ where: { tenantId } });
-      await tx.paciente.deleteMany({ where: { tenantId } });
-      await tx.seguro.deleteMany({ where: { tenantId } });
-      await tx.profesion.deleteMany({ where: { tenantId } });
-      await tx.usuarios.deleteMany({ where: { tenantId } });
-      await tx.empleados.deleteMany({ where: { tenantId } });
-      await tx.rol.deleteMany({ where: { tenantId } });
-      await tx.puesto.deleteMany({ where: { tenantId } });
-      await tx.tenantInvoice.deleteMany({ where: { tenantId } });
-      await tx.solicitudCitaPublica.deleteMany({ where: { tenantId } });
-      await tx.tenant.delete({ where: { id: tenantId } });
+    await prisma.tenant.update({
+      where: { id },
+      data: { activo: activo === true, estado: resolveSubscriptionStatus({ ...clinica, tenantActivo: activo === true }) },
     });
-
-    revalidatePath("/tenants");
-    revalidatePath("/dashboard-admin");
+    actualizarPantallas(id);
     return { success: true };
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "P2003") {
-      return {
-        success: false,
-        error: "No se pudo eliminar el tenant por dependencias relacionadas. Intente nuevamente.",
-      };
-    }
-
-    return { success: false, error: error instanceof Error ? error.message : "No se pudo eliminar el tenant" };
+    console.error("Error al cambiar el estado de la clínica:", error);
+    return { success: false, error: mensajeDeError(error, "No se pudo cambiar el estado. Intenta de nuevo.") };
   }
 }
 
-export async function toggleTenantStatus(
-  tenantId: string,
-  activo: boolean,
-): Promise<{ success: true } | { success: false; error: string }> {
+/**
+ * Borra la clínica y todos sus datos, sin vuelta atrás. Exige que esté desactivada y su nombre exacto.
+ * El orden importa: primero lo que apunta a otras tablas; al borrar la clínica cae el resto.
+ */
+export async function eliminarClinica(id: string, nombre: string): Promise<Resultado<{ aviso?: string }>> {
   try {
-    const session = await getSession();
-    if (!session?.Permiso?.includes("gestionar_tenants")) {
-      return { success: false, error: "No tiene permisos para gestionar tenants" };
-    }
+    const session = await requirePermission("gestionar_tenants");
+    if (id === session.TenantId) return { success: false, error: "Es la clínica que administra el sitio: no se puede eliminar." };
 
-    await prisma.tenant.update({ where: { id: tenantId }, data: { activo } });
-    revalidatePath("/tenants");
-    return { success: true };
+    const clinica = await prisma.tenant.findUnique({
+      where: { id },
+      select: {
+        nombre: true,
+        slug: true,
+        activo: true,
+        contactoCorreo: true,
+        logoPath: true,
+        landingImagePath: true,
+        consultaArchivos: { select: { key: true } },
+        pacienteArchivos: { select: { key: true } },
+        _count: { select: { pacientes: true, usuarios: true, pagos: true } },
+      },
+    });
+    if (!clinica) return { success: false, error: "La clínica ya no existe." };
+    if (clinica.activo) return { success: false, error: "Primero desactiva la clínica." };
+    if (typeof nombre !== "string" || nombre.trim() !== clinica.nombre.trim()) return { success: false, error: "El nombre no coincide." };
+
+    const where = { tenantId: id };
+    await prismaSinBitacora.$transaction(
+      async (tx) => {
+        await tx.rolPermiso.deleteMany({ where: { rol: where } });
+        await tx.medicoServicio.deleteMany({ where: { OR: [{ medico: where }, { servicio: where }] } });
+        await tx.honorarioMedico.deleteMany({ where });
+        await tx.ingreso.deleteMany({ where });
+        await tx.egreso.deleteMany({ where });
+        await tx.descripcionEgreso.deleteMany({ where });
+        await tx.tipoEgreso.deleteMany({ where });
+        await tx.tipoIngreso.deleteMany({ where });
+        await tx.reciboDetalle.deleteMany({ where });
+        await tx.recibo.deleteMany({ where });
+        await tx.cuotaFinanciamiento.deleteMany({ where });
+        await tx.pago.deleteMany({ where });
+        await tx.ordenDeCobro.deleteMany({ where });
+        await tx.consultaServicio.deleteMany({ where });
+        await tx.consultaProducto.deleteMany({ where });
+        await tx.planEtapaServicio.deleteMany({ where });
+        await tx.seguimiento.deleteMany({ where });
+        await tx.planEtapa.deleteMany({ where });
+        await tx.constanciaMedica.deleteMany({ where });
+        await tx.consulta.deleteMany({ where });
+        await tx.cita.deleteMany({ where });
+        await tx.financiamiento.deleteMany({ where });
+        await tx.planTratamiento.deleteMany({ where });
+        await tx.cotizacionServicio.deleteMany({ where });
+        await tx.cotizacion.deleteMany({ where });
+        await tx.promocionServicio.deleteMany({ where });
+        await tx.promocion.deleteMany({ where });
+        await tx.producto.deleteMany({ where });
+        await tx.servicio.deleteMany({ where });
+        await tx.consultorio.deleteMany({ where });
+        await tx.medico.deleteMany({ where });
+        await tx.paciente.deleteMany({ where });
+        await tx.seguro.deleteMany({ where });
+        await tx.profesion.deleteMany({ where });
+        await tx.usuarios.deleteMany({ where });
+        await tx.empleados.deleteMany({ where });
+        await tx.rol.deleteMany({ where });
+        await tx.puesto.deleteMany({ where });
+        await tx.tenant.delete({ where: { id } });
+        // Queda en la bitácora de quien administra el sitio, porque la de la clínica se borra con ella.
+        await tx.auditLog.create({
+          data: {
+            tenantId: session.TenantId,
+            usuarioId: session.IdUser,
+            usuarioNombre: session.User,
+            accion: "ELIMINAR",
+            entidad: "Tenant",
+            entidadId: id,
+            resumen: `ELIMINAR clínica ${clinica.nombre}`.slice(0, 255),
+            detalle: `Se eliminó la clínica ${clinica.nombre} (${clinica.slug}) con ${clinica._count.pacientes} pacientes, ${clinica._count.usuarios} usuarios y ${clinica._count.pagos} pagos.`,
+          },
+        });
+      },
+      { timeout: 120_000, maxWait: 10_000 },
+    );
+
+    const claves = [
+      clinica.logoPath,
+      clinica.landingImagePath,
+      ...clinica.consultaArchivos.map((archivo) => archivo.key),
+      ...clinica.pacienteArchivos.map((archivo) => archivo.key),
+    ].filter((clave): clave is string => Boolean(clave?.startsWith("tenants/")));
+    let pendientes = 0;
+    for (let desde = 0; desde < claves.length; desde += 8) {
+      const lote = await Promise.allSettled(claves.slice(desde, desde + 8).map((clave) => deleteTenantFileFromS3(clave)));
+      pendientes += lote.filter((resultado) => resultado.status === "rejected").length;
+    }
+    if (pendientes) console.error(`Clínica ${clinica.slug} eliminada; ${pendientes} archivos no se pudieron borrar del almacenamiento.`);
+
+    actualizarPantallas();
+    return pendientes
+      ? { success: true, aviso: `Clínica eliminada. ${pendientes} ${pendientes === 1 ? "archivo suyo no se pudo" : "archivos suyos no se pudieron"} borrar del almacenamiento.` }
+      : { success: true };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "No se pudo actualizar el tenant" };
+    console.error("Error al eliminar la clínica:", error);
+    return { success: false, error: mensajeDeError(error, "No se pudo eliminar. No se borró nada; intenta de nuevo.") };
   }
 }

@@ -10,6 +10,7 @@ import { prisma } from './lib/prisma';
 import { resolveTenantSlugFromHost } from "@/lib/tenant-host";
 import { clearSession, createSession, readSession, type UsuarioSesion } from "@/lib/session";
 import { isSubscriptionActive, resolveSubscriptionStatus } from "@/lib/subscription-status";
+import { anotarIntento, direccionDelVisitante, limitePorDireccion, minutosDeEspera, olvidarIntentos, type Limite } from "@/lib/intentos";
 
 export interface LoginResult {
   success?: string;
@@ -111,24 +112,51 @@ const usuarioWithRolArgs = Prisma.validator<Prisma.UsuariosDefaultArgs>()({
 });
 type UsuarioConRol = Prisma.UsuariosGetPayload<typeof usuarioWithRolArgs>;
 
+// Se compara contra esto cuando el usuario no existe, para que la respuesta tarde lo mismo y no delate qué usuarios hay.
+const CLAVE_DE_RELLENO = "$2b$10$j8Tcco1cpDNxCoT6l6T.0OxvOyTir8oU.9.QJHvyPYh/zwh70a1TW";
+
+/**
+ * Ocho fallos desde un mismo lugar detienen esa cuenta 15 minutos. El límite por cuenta, sin importar el lugar,
+ * es más alto para que nadie pueda dejar fuera a otra persona con unos pocos intentos.
+ */
+async function limitesDeEntrada(tenantSlug: string, username: string): Promise<{ cuenta: Limite[]; lugar: Limite[] }> {
+  const cuenta = `${tenantSlug}:${username.trim().toLowerCase()}`;
+  const lugar = await direccionDelVisitante();
+  return {
+    cuenta: [
+      ...(lugar ? [{ clave: `entrar:${cuenta}:${lugar}`, maximo: 8, minutos: 15 }] : []),
+      { clave: `entrar:${cuenta}`, maximo: lugar ? 30 : 15, minutos: 15 },
+    ],
+    lugar: await limitePorDireccion("entrar", 60, 15),
+  };
+}
+
 /** Valida las credenciales e inicia la sesión. Devuelve el mensaje de error, o null si todo salió bien. */
 async function authenticateDB(tenantSlug: string, username: string, password: string): Promise<string | null> {
+  const limites = await limitesDeEntrada(tenantSlug, username);
+  const todos = [...limites.cuenta, ...limites.lugar];
+  const espera = minutosDeEspera(todos);
+  if (espera) return `Demasiados intentos. Espera ${espera} ${espera === 1 ? "minuto" : "minutos"} o recupera tu contraseña.`;
+
   try {
     const tenant = await prisma.tenant.findUnique({
       where: { slug: tenantSlug },
     });
 
-    if (!tenant) return "Clínica, usuario o contraseña inválidos";
-    if (!tenant.activo) return "Este tenant está inhabilitado. Contacte al administrador del sistema.";
-
-    const user = await prisma.usuarios.findFirst({
-      where: { usuario: username, tenantId: tenant.id, activo: true },
-      include: usuarioWithRolArgs.include,
-    });
-    if (!user || !(await bcrypt.compare(password, user.contrasena))) {
+    const user = tenant
+      ? await prisma.usuarios.findFirst({
+          where: { usuario: username, tenantId: tenant.id, activo: true },
+          include: usuarioWithRolArgs.include,
+        })
+      : null;
+    const coincide = await bcrypt.compare(password, user?.contrasena ?? CLAVE_DE_RELLENO);
+    if (!tenant || !user || !coincide) {
+      anotarIntento(todos);
       return "Clínica, usuario o contraseña inválidos";
     }
+    if (!tenant.activo) return "Esta clínica está desactivada. Contacta a MediSoftCore.";
 
+    olvidarIntentos(limites.cuenta);
     await startUserSession(user);
     return null;
   } catch (err) {

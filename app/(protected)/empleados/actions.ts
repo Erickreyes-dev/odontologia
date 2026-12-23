@@ -11,6 +11,7 @@ import { tenantWhere, withTenantData } from "@/lib/tenant-query";
  * Obtiene todos los empleados con datos de puesto y jefe
  */
 export async function getEmpleados(): Promise<Empleado[]> {
+  await requirePermission("ver_empleados", "crear_medicos", "editar_medicos");
   const records = await prisma.empleados.findMany({
     where: await tenantWhere<Prisma.EmpleadosWhereInput>(),
     include: {
@@ -41,6 +42,7 @@ export async function getEmpleados(): Promise<Empleado[]> {
  * Empleados sin usuario asignado
  */
 export async function getEmpleadosSinUsuario(): Promise<Empleado[]> {
+  await requirePermission("crear_usuario", "editar_usuario");
   const records = await prisma.empleados.findMany({
     where: await tenantWhere<Prisma.EmpleadosWhereInput>({ Usuarios: null }),
     include: { Puesto: true },
@@ -67,6 +69,7 @@ export async function getEmpleadosSinUsuario(): Promise<Empleado[]> {
  * Obtener un empleado por ID
  */
 export async function getEmpleadoById(id: string): Promise<Empleado | null> {
+  await requirePermission("ver_empleados", "editar_empleado", "editar_usuario");
   const r = await prisma.empleados.findFirst({
     where: await tenantWhere<Prisma.EmpleadosWhereInput>({ id }),
     include: {

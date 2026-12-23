@@ -3,7 +3,7 @@ import { z } from "zod";
 export const schemaSignIn = z.object({
     tenantSlug: z
         .string({ message: "La clínica es requerida" })
-        .max(50, { message: "La clínica no puede exceder 50 caracteres" })
+        .max(60, { message: "La clínica no puede exceder 60 caracteres" })
         .transform((value) => value.trim().toLowerCase()),
     usuario: z
         .string({ message: "El nombre de usuario es requerido" })

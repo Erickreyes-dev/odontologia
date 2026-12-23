@@ -111,6 +111,7 @@ export async function putProducto(data: Producto) {
 
 
 export async function getInventarioHistorial(fechaInicio?: Date, fechaFin?: Date) {
+  await requirePermission("ver_inventario");
   const start = fechaInicio ?? new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   const end = fechaFin ?? new Date();
 

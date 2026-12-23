@@ -1,7 +1,8 @@
 // libs/prisma.ts
 import { headers } from "next/headers";
-import { getSession } from "@/auth";
+import { olvidarAccesos } from "@/lib/acceso-cache";
 import { Prisma, PrismaClient } from "@/lib/generated/prisma";
+import { readSessionToken } from "@/lib/session";
 
 const globalForPrisma = globalThis as typeof globalThis & {
   prisma?: PrismaClient;
@@ -94,7 +95,7 @@ async function getRequestMetadata() {
 
 async function getCurrentSession() {
   try {
-    return await getSession();
+    return await readSessionToken();
   } catch {
     return null;
   }
@@ -187,6 +188,7 @@ const createPrismaClient = () =>
 
           const before = await findPreviousValue(model, operation, args);
           const result = await query(args);
+          olvidarAccesos(model);
 
           await writeAuditLog({ model, operation, args, before, result });
 
@@ -197,6 +199,9 @@ const createPrismaClient = () =>
   }) as PrismaClient;
 
 export const prisma = globalForPrisma.prisma ?? createPrismaClient();
+
+/** Sin bitácora automática: solo para trabajos masivos que anotan un único registro propio, como eliminar una clínica. */
+export const prismaSinBitacora = auditPrisma;
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;

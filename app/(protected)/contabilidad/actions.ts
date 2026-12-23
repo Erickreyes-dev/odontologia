@@ -26,6 +26,7 @@ export async function bootstrapAccountingCatalogs() {
 }
 
 export async function getAccountingCatalogs() {
+  await requirePermission("ver_contabilidad", "ver_catalogos_contables");
   const { tenantId } = await getTenantContext();
   await ensureAccountingCatalogs(tenantId);
   const [tenant, tiposIngreso, tiposEgreso, pacientes, medicos, productos, serviciosLaboratorio, equipos, consultasLaboratorio] = await Promise.all([
@@ -74,6 +75,7 @@ export async function getAccountingCatalogs() {
 }
 
 export async function getIngresos() {
+  await requirePermission("ver_contabilidad", "ver_ingresos");
   return prisma.ingreso.findMany({
     where: await tenantWhere<Prisma.IngresoWhereInput>(),
     include: { tipoIngreso: true, paciente: true, medico: { include: { empleado: true } }, consulta: true, pago: true, honorarios: true },
@@ -179,6 +181,7 @@ export async function createTipoIngreso(input: unknown) {
 }
 
 export async function getHonorarios() {
+  await requirePermission("ver_contabilidad", "ver_honorarios");
   // Actualiza registros creados antes de que el total se obtuviera desde los
   // detalles de la consulta, sin reemplazar el porcentaje que el usuario haya
   // ajustado manualmente para un honorario. Los liquidados no se recalculan: ya se pagaron.
@@ -286,6 +289,7 @@ export async function updateHonorarioEstado(input: unknown): Promise<{ ok: boole
 }
 
 export async function getEgresos() {
+  await requirePermission("ver_contabilidad", "ver_egresos");
   return prisma.egreso.findMany({ where: await tenantWhere<Prisma.EgresoWhereInput>(), include: { tipoEgreso: true, descripcionEgreso: true, producto: true, servicio: true, equipo: true }, orderBy: { fecha: "desc" } });
 }
 
@@ -539,6 +543,7 @@ export async function createDescripcionEgreso(input: unknown) {
 }
 
 export async function getEquiposInstrumentos() {
+  await requirePermission("ver_contabilidad", "ver_equipos_instrumentos");
   return prisma.equipoInstrumento.findMany({ where: await tenantWhere<Prisma.EquipoInstrumentoWhereInput>(), orderBy: { createAt: "desc" } });
 }
 
@@ -581,6 +586,7 @@ export async function updateEstadoResultadosImpuesto(input: unknown) {
 }
 
 export async function getEstadoResultados(year: number, month: number) {
+  await requirePermission("ver_contabilidad", "ver_estado_resultados", "ver_dashboard_financiero");
   const from = startOfMonth(year, month);
   const to = endOfMonth(year, month);
   const { tenantId } = await getTenantContext();

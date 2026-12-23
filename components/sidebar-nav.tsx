@@ -9,9 +9,7 @@ import {
   ClipboardList,
   House,
   Package,
-  PackageOpen,
   Settings,
-  ShieldPlus,
   Users,
   Wallet,
   type LucideIcon,
@@ -29,9 +27,7 @@ const ICONS: Record<NavSectionKey, LucideIcon> = {
   finanzas: ChartColumn,
   catalogo: Package,
   ajustes: Settings,
-  dashboardAdmin: ShieldPlus,
-  tenants: Building2,
-  paquetes: PackageOpen,
+  sitio: Building2,
 };
 
 const GRUPOS: NavSection["grupo"][] = ["diario", "gestion", "plataforma"];
