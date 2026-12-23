@@ -172,7 +172,6 @@ export function ConsultaForm({
   const financiamientoId = useWatch({ control: form.control, name: "financiamientoId" });
   const promocionId = useWatch({ control: form.control, name: "promocionId" });
   const descuentoPorcentaje = useWatch({ control: form.control, name: "descuento" }) ?? 0;
-  const piezasTratadas = useWatch({ control: form.control, name: "piezasTratadas" }) ?? [];
   const odontogramaDetalle = useWatch({ control: form.control, name: "odontogramaDetalle" }) ?? [];
   const [usarOdontograma, setUsarOdontograma] = useState(
     (consulta?.piezasTratadas?.length ?? 0) > 0 || (consulta?.odontogramaDetalle?.length ?? 0) > 0
@@ -1053,7 +1052,7 @@ export function ConsultaForm({
                 control={form.control}
                 render={({ field }) => (
                   <Field>
-                    <FieldLabel>Odontograma de piezas trabajadas</FieldLabel>
+                    <FieldLabel>Odontograma</FieldLabel>
                     <FieldContent>
                       <OdontogramaSelector
                         value={field.value ?? []}
@@ -1062,12 +1061,6 @@ export function ConsultaForm({
                         onDetailChange={(nextValue) => form.setValue("odontogramaDetalle", nextValue, { shouldDirty: true, shouldValidate: true })}
                       />
                     </FieldContent>
-                    <FieldDescription>
-                      Seleccione tratamiento y superficie; haga clic en una capa del diente para aplicar el SVG clínico.
-                      {piezasTratadas.length > 0
-                        ? ` Piezas con capas: ${piezasTratadas.join(", ")} (${odontogramaDetalle.length} registros).`
-                        : " Sin piezas seleccionadas aún."}
-                    </FieldDescription>
                   </Field>
                 )}
               />

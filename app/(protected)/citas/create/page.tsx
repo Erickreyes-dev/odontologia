@@ -8,12 +8,12 @@ import { getPacientesActivos } from "../../pacientes/actions";
 import { getMedicosActivos } from "../../medicos/actions";
 import { getConsultoriosActios } from "../../consultorios/actions";
 
-export default async function CreateCitaPage({
-
-  searchParams,
-}: {
-  searchParams: { pacienteId?: string; seguimientoId?: string };
-}) {
+export default async function CreateCitaPage(
+  props: {
+    searchParams: Promise<{ pacienteId?: string; seguimientoId?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const permisos = await getSessionPermisos();
 
   if (!permisos?.includes("crear_citas")) {

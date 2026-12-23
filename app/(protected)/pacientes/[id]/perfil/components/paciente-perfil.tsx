@@ -53,7 +53,7 @@ import { toast } from "sonner";
 import { ConstanciaMedicaResumen, createConstanciaMedica, updateConstanciaMedica } from "@/app/(protected)/pacientes/actions";
 import { generateConstanciaMedicaPDF } from "@/lib/pdf/constancia-medica-pdf";
 import { FinanciamientoCard } from "@/app/(protected)/pagos/components/FinanciamientoCard";
-import { PacienteOdontogramaResumen } from "./PacienteOdontogramaResumen";
+import { PacienteOdontogramaResumen, type OdontogramaHistorialEntry } from "./PacienteOdontogramaResumen";
 import { ArchivoUploader } from "@/components/archivo-uploader";
 import { eliminarArchivoPaciente, registrarArchivoPaciente } from "@/app/(protected)/pacientes/actions";
 import type { ConsultaResumen } from "@/app/(protected)/pacientes/actions";
@@ -73,9 +73,8 @@ interface PacientePerfilProps {
   financiamientos: FinanciamientoDetalle[];
   constancias: ConstanciaMedicaResumen[];
   piezasTratadasHistoricas: number[];
-  totalConsultasConOdontograma: number;
   archivosPaciente: { id: string; nombre: string; key: string; mimeType: string | null; size: number | null; createAt: Date }[];
-  odontogramaDetalleHistorico: { toothId: number; surface: "M" | "D" | "V" | "L" | "O" | "FULL"; state?: "bueno" | "malo"; treatmentId: string; treatmentName: string; category: string; color: string; icon: string }[];
+  odontogramaDetalleHistorico: OdontogramaHistorialEntry[];
   seguroNombre?: string;
   consultas: ConsultaResumen[];
 }
@@ -260,7 +259,6 @@ export function PacientePerfil({
   financiamientos,
   constancias,
   piezasTratadasHistoricas,
-  totalConsultasConOdontograma,
   odontogramaDetalleHistorico,
   seguroNombre,
   archivosPaciente,
@@ -726,7 +724,6 @@ export function PacientePerfil({
         <CardContent>
           <PacienteOdontogramaResumen
             treatedTeeth={piezasTratadasHistoricas}
-            totalConsultasConOdontograma={totalConsultasConOdontograma}
             odontogramaDetalle={odontogramaDetalleHistorico}
           />
         </CardContent>

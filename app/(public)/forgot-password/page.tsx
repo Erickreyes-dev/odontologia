@@ -10,10 +10,11 @@ import { isResetTokenValid } from "./actions";
 import ResetPasswordForm from "./components/form";
 
 interface Props {
-  searchParams: { token?: string };
+  searchParams: Promise<{ token?: string }>;
 }
 
-export default async function ForgotPasswordPage({ searchParams }: Props) {
+export default async function ForgotPasswordPage(props: Props) {
+  const searchParams = await props.searchParams;
   const token = searchParams.token || "";
   const isValid = token ? await isResetTokenValid(token) : false;
 

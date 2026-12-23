@@ -7,6 +7,7 @@ import { tenantCreateSchema, TenantCreateInput } from "./schema";
 import { PLATFORM_PERMISSIONS, TENANT_PERMISSIONS } from "@/lib/permission-catalog";
 import bcrypt from "bcryptjs";
 import { getSession } from "@/auth";
+import { requirePermission } from "@/lib/authz";
 import { buildTenantLoginUrl } from "@/lib/tenant-url";
 
 
@@ -38,8 +39,8 @@ async function ensurePlatformPermissions(tenantId: string) {
   }
 }
 export async function getAdminDashboardData() {
-  const session = await getSession();
-  if (session?.TenantId) await ensurePlatformPermissions(session.TenantId);
+  const session = await requirePermission("ver_dashboard_admin");
+  await ensurePlatformPermissions(session.TenantId);
   const [
     totalTenants,
     activeTenants,
@@ -93,6 +94,8 @@ export async function createTenant(
   input: TenantCreateInput
 ): Promise<{ success: true; adminPassword: string; loginUrl: string } | { success: false; error: string }> {
   try {
+    await requirePermission("gestionar_tenants");
+
     const parsed = tenantCreateSchema.safeParse(input);
     if (!parsed.success) {
       return { success: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };

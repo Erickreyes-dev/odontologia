@@ -12,6 +12,17 @@ jobs:
 
     steps:
 
+      # Sin esta clave nadie podría iniciar sesión: se detiene antes de tocar el servidor
+      - name: Check AUTH_SECRET
+        env:
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+        run: |
+          if [ "${#AUTH_SECRET}" -lt 32 ]; then
+            echo "::error::Falta el secreto AUTH_SECRET en GitHub o tiene menos de 32 caracteres."
+            exit 1
+          fi
+
+
       # Descargar código
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +45,8 @@ jobs:
       - name: Create .env
         run: |
           cat > .env <<EOF
+          AUTH_SECRET=${{ secrets.AUTH_SECRET }}
+
           AWS_REGION=${{ secrets.AWS_REGION }}
           AWS_S3_BUCKET=${{ secrets.AWS_S3_BUCKET }}
 
@@ -99,6 +112,8 @@ jobs:
           .next \
           public \
           node_modules \
+          lib/generated/prisma \
+          next.config.mjs \
           package.json \
           package-lock.json \
           prisma
@@ -131,14 +146,20 @@ jobs:
             cd /var/www/odontologia
 
 
+            # La versión nueva se prepara aparte. Si algo falla antes del cambio, el sitio publicado sigue igual.
             echo "Extrayendo release..."
 
-            tar -xzf odontologia-release.tar.gz
+            rm -rf release-new release-old
+            mkdir release-new
+            tar -xzf odontologia-release.tar.gz -C release-new
+            cd release-new
 
 
             echo "Creando variables de entorno..."
 
             cat > .env <<EOF
+            AUTH_SECRET=${{ secrets.AUTH_SECRET }}
+
             AWS_REGION=${{ secrets.AWS_REGION }}
             AWS_S3_BUCKET=${{ secrets.AWS_S3_BUCKET }}
 
@@ -195,9 +216,24 @@ jobs:
             npx prisma migrate deploy
 
 
+            # Se reemplaza completo: extraer encima mezclaría paquetes de la versión anterior.
+            echo "Cambiando a la versión nueva..."
+
+            cd /var/www/odontologia
+            mkdir release-old
+
+            for item in .next node_modules public prisma lib next.config.mjs package.json package-lock.json .env; do
+              if [ -e "$item" ]; then mv "$item" release-old/; fi
+              mv "release-new/$item" "$item"
+            done
+
+
             echo "Reiniciando aplicación..."
 
             pm2 reload odontologia --update-env
+
+            # release-old se conserva hasta el próximo despliegue, por si hay que volver atrás.
+            rm -rf release-new odontologia-release.tar.gz
 
 
             echo "Deploy completado correctamente."

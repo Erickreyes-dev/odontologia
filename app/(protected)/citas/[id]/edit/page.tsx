@@ -9,12 +9,12 @@ import { getPacientesActivos } from "@/app/(protected)/pacientes/actions";
 import { getMedicosActivos } from "@/app/(protected)/medicos/actions";
 import { getConsultoriosActios } from "@/app/(protected)/consultorios/actions";
 
-export default async function EditCitaPage({
-
-  params,
-}: {
-  params: { id: string };
-}) {
+export default async function EditCitaPage(
+  props: {
+    params: Promise<{ id: string }>;
+  }
+) {
+  const params = await props.params;
   const permisos = await getSessionPermisos();
 
   if (!permisos?.includes("editar_citas")) {

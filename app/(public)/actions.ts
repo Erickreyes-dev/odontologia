@@ -88,7 +88,7 @@ export async function requestTenantAppointmentAction(
   _: TenantAppointmentFormState,
   formData: FormData,
 ): Promise<TenantAppointmentFormState> {
-  const tenantSlug = headers().get("x-tenant-slug");
+  const tenantSlug = (await headers()).get("x-tenant-slug");
   if (!tenantSlug) {
     return {
       status: "error",

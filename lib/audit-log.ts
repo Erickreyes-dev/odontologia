@@ -39,7 +39,7 @@ export async function createAuditLog(input: AuditInput, tx: Prisma.TransactionCl
   const session = await getSession();
   if (!session?.TenantId) return null;
 
-  const requestHeaders = headers();
+  const requestHeaders = await headers();
   const forwardedFor = requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim();
   const realIp = requestHeaders.get("x-real-ip")?.trim();
 

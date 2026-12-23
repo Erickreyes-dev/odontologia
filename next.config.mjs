@@ -5,10 +5,8 @@ const nextConfig = {
       { protocol: "https", hostname: "images.unsplash.com" },
     ],
   },
-  experimental: {
-    outputFileTracingIncludes: {
-      "/**/*": ["lib/generated/prisma/**", "node_modules/.prisma/**"],
-    },
+  outputFileTracingIncludes: {
+    "/**/*": ["lib/generated/prisma/**", "node_modules/.prisma/**"],
   },
 };
 

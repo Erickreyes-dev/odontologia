@@ -80,7 +80,7 @@ function getTenantIdFromValue(value: unknown): string | null {
 
 async function getRequestMetadata() {
   try {
-    const requestHeaders = headers();
+    const requestHeaders = await headers();
     const forwardedFor = requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim();
     const realIp = requestHeaders.get("x-real-ip")?.trim();
     return {
@@ -145,7 +145,7 @@ async function writeAuditLog({
   const normalizedBefore = normalize(before);
   const normalizedAfter = normalize(result);
 
-  await auditPrisma.auditLog.create({
+  const pendingLog = auditPrisma.auditLog.create({
     data: {
       tenantId,
       usuarioId: session?.IdUser || null,
@@ -163,6 +163,15 @@ async function writeAuditLog({
       userAgent: requestMetadata.userAgent,
     },
   });
+
+  // La bitácora usa otra conexión y su llave foránea necesita leer la fila de la clínica. Si esa fila se
+  // está modificando en una transacción abierta, esperar aquí la bloquearía hasta que la transacción expire.
+  if (model === "Tenant") {
+    pendingLog.catch((error) => console.error("No se pudo guardar la bitácora de la clínica:", error));
+    return;
+  }
+
+  await pendingLog;
 }
 
 const auditPrisma = globalForPrisma.auditPrisma ?? new PrismaClient();

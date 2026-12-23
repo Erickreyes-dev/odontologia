@@ -161,8 +161,8 @@ async function validarStockDisponible(
  */
 export async function getConsultaByCitaId(citaId: string): Promise<Consulta | null> {
   try {
-    const r = await prisma.consulta.findUnique({
-      where: { citaId },
+    const r = await prisma.consulta.findFirst({
+      where: await tenantWhere<Prisma.ConsultaWhereInput>({ citaId }),
       include: {
         detalles: { include: { servicio: true } },
         productos: { include: { producto: true } },
@@ -241,8 +241,8 @@ export async function getConsultaByCitaId(citaId: string): Promise<Consulta | nu
  */
 export async function getConsultaById(id: string): Promise<Consulta | null> {
   try {
-    const r = await prisma.consulta.findUnique({
-      where: { id },
+    const r = await prisma.consulta.findFirst({
+      where: await tenantWhere<Prisma.ConsultaWhereInput>({ id }),
       include: {
         detalles: { include: { servicio: true } },
         productos: { include: { producto: true } },

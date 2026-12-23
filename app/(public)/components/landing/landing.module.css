@@ -1,0 +1,163 @@
+/* Las entradas de portada son CSS para que corran desde el primer pintado, sin esperar a React. */
+.word {
+  display: inline-block;
+  overflow: hidden;
+  /* Deja aire para las letras que bajan (g, p) sin cambiar el interlineado. */
+  padding-bottom: 0.18em;
+  margin-bottom: -0.18em;
+  vertical-align: top;
+}
+
+.word > span {
+  display: inline-block;
+}
+
+.wordUp {
+  animation: word-up 850ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes word-up {
+  from {
+    transform: translateY(110%) rotate(5deg);
+  }
+}
+
+.rise {
+  animation: rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(28px);
+  }
+}
+
+.stagePanel {
+  animation: stage-panel 1000ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+}
+
+@keyframes stage-panel {
+  from {
+    transform: translateY(90px) scale(0.965);
+  }
+}
+
+.pop {
+  animation: pop 420ms cubic-bezier(0.34, 1.7, 0.5, 1) both;
+}
+
+@keyframes pop {
+  from {
+    transform: scale(0.2);
+  }
+}
+
+/* Recibo: sale a tirones, como de una impresora térmica, y se desprende cuando llega el siguiente. */
+.print {
+  animation: print 1100ms steps(18, end) both;
+}
+
+@keyframes print {
+  from {
+    transform: translateY(-101%);
+  }
+}
+
+.tear {
+  animation: tear 520ms cubic-bezier(0.5, 0, 0.9, 0.5) forwards;
+}
+
+@keyframes tear {
+  to {
+    transform: translateY(150%) rotate(7deg);
+  }
+}
+
+.paper {
+  --tooth: 9px;
+  padding-bottom: calc(1.25rem + var(--tooth));
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) bottom / calc(var(--tooth) * 2) var(--tooth) repeat-x;
+}
+
+.stamp {
+  animation: stamp 420ms cubic-bezier(0.2, 1.4, 0.4, 1) 420ms both;
+}
+
+@keyframes stamp {
+  from {
+    transform: rotate(-24deg) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.caret {
+  animation: caret 1s steps(2, jump-none) 6;
+}
+
+@keyframes caret {
+  to {
+    opacity: 0;
+  }
+}
+
+.photo {
+  animation: photo 1200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes photo {
+  from {
+    transform: scale(1.12);
+  }
+}
+
+.growUp {
+  transform-origin: center top;
+  animation: grow-up 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes grow-up {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* Preguntas: abre con altura animada donde el navegador lo permite; en los demás abre de golpe. */
+.faq {
+  interpolate-size: allow-keywords;
+}
+
+.faq::details-content {
+  height: 0;
+  overflow: clip;
+  transition:
+    height 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    content-visibility 320ms allow-discrete;
+}
+
+.faq[open]::details-content {
+  height: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wordUp,
+  .rise,
+  .stagePanel,
+  .pop,
+  .print,
+  .stamp,
+  .caret,
+  .photo,
+  .growUp {
+    animation: none;
+  }
+
+  .tear {
+    display: none;
+  }
+
+  .faq::details-content {
+    transition: none;
+  }
+}

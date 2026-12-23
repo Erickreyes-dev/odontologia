@@ -7,13 +7,13 @@ import { resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { capturePaypalAndCreateInvoice, getTenantBilling } from "./actions";
 import { BillingClient } from "./billing-client";
 
-export default async function BillingPage({
-  searchParams,
-}: {
-  searchParams?:
-    | { [key: string]: string | string[] | undefined }
-    | Promise<{ [key: string]: string | string[] | undefined }>;
-}) {
+export default async function BillingPage(
+  props: {
+    searchParams?: Promise<| { [key: string]: string | string[] | undefined }
+    | Promise<{ [key: string]: string | string[] | undefined }>>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const params = searchParams ? await Promise.resolve(searchParams) : undefined;
   const paypalState = typeof params?.paypal === "string" ? params.paypal : undefined;
   const paypalToken = typeof params?.token === "string" ? params.token : undefined;

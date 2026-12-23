@@ -10,8 +10,8 @@ import { headers } from "next/headers";
 
 const RESET_TOKEN_TTL_HOURS = 2; // Token válido por 2 horas
 
-function resolveCurrentOriginFromRequest() {
-    const headerList = headers();
+async function resolveCurrentOriginFromRequest() {
+    const headerList = await headers();
     const host = headerList.get("x-forwarded-host") ?? headerList.get("host");
     const proto = headerList.get("x-forwarded-proto") ?? "http";
 
@@ -88,7 +88,7 @@ export async function requestPasswordReset(username: string): Promise<boolean> {
     });
 
     // 4️⃣ Construir enlace de restablecimiento
-    const baseUrl = resolveCurrentOriginFromRequest();
+    const baseUrl = await resolveCurrentOriginFromRequest();
     const link = `${baseUrl}/forgot-password?token=${encodeURIComponent(token)}`;
 
     // 5️⃣ Preparar correo usando la plantilla

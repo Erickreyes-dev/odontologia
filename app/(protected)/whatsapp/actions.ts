@@ -37,11 +37,11 @@ type SignupCookie = { state: string; tenantId: string; redirectUri: string };
  * redirect_uri explícito del diálogo de Meta. Debe estar EXACTAMENTE en "Valid OAuth Redirect URIs"
  * de la app. Se usa el mismo valor al intercambiar el code, por eso ya no hay que adivinarlo.
  */
-function getSignupRedirectUri() {
+async function getSignupRedirectUri() {
   const override = process.env.META_WHATSAPP_REDIRECT_URI?.trim();
   if (override) return override;
 
-  const requestHeaders = headers();
+  const requestHeaders = await headers();
   const host = (requestHeaders.get("x-forwarded-host") || requestHeaders.get("host") || "").split(",")[0].trim();
   const isLocal = /^(localhost|127.0.0.1)(:d+)?$/.test(host) || host.endsWith(".localhost");
   const proto = isLocal ? (requestHeaders.get("x-forwarded-proto") || "http").split(",")[0].trim() : "https";
@@ -64,11 +64,11 @@ export async function startWhatsappEmbeddedSignup(): Promise<{ ok: true; url: st
     await assertCanEditWhatsapp();
     const { tenantId } = await getTenantContext();
     const { appId, configId, version } = getMetaDialogConfig();
-    const redirectUri = getSignupRedirectUri();
+    const redirectUri = await getSignupRedirectUri();
     const state = randomBytes(32).toString("hex");
 
     const cookie: SignupCookie = { state, tenantId, redirectUri };
-    cookies().set(SIGNUP_COOKIE, JSON.stringify(cookie), {
+    (await cookies()).set(SIGNUP_COOKIE, JSON.stringify(cookie), {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
@@ -93,9 +93,9 @@ export async function startWhatsappEmbeddedSignup(): Promise<{ ok: true; url: st
 }
 
 /** Valida y consume el state guardado al iniciar el flujo (protege contra CSRF y mezcla de tenants). */
-function consumeSignupState(state: unknown, tenantId: string): SignupCookie {
-  const raw = cookies().get(SIGNUP_COOKIE)?.value;
-  cookies().delete(SIGNUP_COOKIE);
+async function consumeSignupState(state: unknown, tenantId: string): Promise<SignupCookie> {
+  const raw = (await cookies()).get(SIGNUP_COOKIE)?.value;
+  (await cookies()).delete(SIGNUP_COOKIE);
   if (!raw || typeof state !== "string" || !state) {
     throw new Error("La sesión de conexión con Meta expiró. Haz clic en Conectar WhatsApp de nuevo.");
   }
@@ -138,7 +138,7 @@ export async function completeWhatsappEmbeddedSignup(
     const code = typeof payload?.code === "string" ? payload.code.trim() : "";
     if (!code) throw new Error("Meta no devolvió el código de autorización. Intenta conectar de nuevo.");
 
-    const { redirectUri } = consumeSignupState(payload?.state, tenantId);
+    const { redirectUri } = await consumeSignupState(payload?.state, tenantId);
     const accessToken = await exchangeEmbeddedSignupCode(code, redirectUri);
     const normalized = normalizeEmbeddedSignupPayload(payload);
 

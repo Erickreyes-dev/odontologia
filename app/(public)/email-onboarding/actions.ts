@@ -28,8 +28,8 @@ function normalizeSlug(input: string) {
     .slice(0, 50);
 }
 
-function resolveCurrentOriginFromRequest() {
-  const headerList = headers();
+async function resolveCurrentOriginFromRequest() {
+  const headerList = await headers();
   const host = headerList.get("x-forwarded-host") ?? headerList.get("host");
   const proto = headerList.get("x-forwarded-proto") ?? "http";
 
@@ -73,7 +73,7 @@ export async function requestEmailRegistrationVerification(rawEmail: string) {
     },
   });
 
-  const baseUrl = resolveCurrentOriginFromRequest();
+  const baseUrl = await resolveCurrentOriginFromRequest();
   const verificationLink = `${baseUrl}/registro-clinica?emailToken=${encodeURIComponent(token)}`;
   const emailService = new EmailService();
 

@@ -69,7 +69,7 @@ function calculateTrialDaysLeft(trialEndsAt?: Date | null): number {
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const sesion = await getSession();
-  const { t } = getServerTranslator();
+  const { t } = await getServerTranslator();
 
   if (!sesion) {
     redirect("/");

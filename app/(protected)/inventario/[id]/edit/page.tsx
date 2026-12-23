@@ -6,11 +6,11 @@ import { getProductoById } from "../../actions";
 import { FormularioProducto } from "../../components/form";
 
 interface Props {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
-export default async function EditProductoPage({
- params }: Props) {
+export default async function EditProductoPage(props: Props) {
+  const params = await props.params;
   const permisos = await getSessionPermisos();
   if (!permisos?.includes("editar_inventario")) {
     return <NoAcceso />;

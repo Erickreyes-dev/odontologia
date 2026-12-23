@@ -14,7 +14,8 @@ function RowsByType({ items }: { items: Record<string, number> }) {
   return entries.map(([k, v]) => <Row key={k} l={k} v={v} />);
 }
 
-export default async function EstadoResultadosPage({ searchParams }: { searchParams: { month?: string; year?: string } }) {
+export default async function EstadoResultadosPage(props: { searchParams: Promise<{ month?: string; year?: string }> }) {
+  const searchParams = await props.searchParams;
   const d = new Date();
   const month = Number(searchParams.month ?? d.getMonth() + 1);
   const year = Number(searchParams.year ?? d.getFullYear());

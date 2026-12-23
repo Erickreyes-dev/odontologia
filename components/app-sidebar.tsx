@@ -221,7 +221,7 @@ const contabilidadItems = [
 
 export async function AppSidebar() {
   const usuario = await getSession(); // Obtiene el nombre del usuario
-  const { t } = getServerTranslator();
+  const { t } = await getServerTranslator();
   const tenantLogoBase64 = await getTenantLogoBase64();
   const tenantDisplayName = usuario?.TenantNombre || usuario?.TenantSlug || "la clínica";
   const permisosUsuario = usuario?.Permiso || [];

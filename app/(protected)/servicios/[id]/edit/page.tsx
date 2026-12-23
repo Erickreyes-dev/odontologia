@@ -7,11 +7,11 @@ import { FormularioServicio } from "../../components/form";
 import { getMedicosActivos } from "@/app/(protected)/medicos/actions";
 
 interface Props {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
-export default async function EditServicioPage({
- params }: Props) {
+export default async function EditServicioPage(props: Props) {
+  const params = await props.params;
   const permisos = await getSessionPermisos();
   if (!permisos?.includes("editar_medicos") && !permisos?.includes("editar_servicios")) {
     return <NoAcceso />;

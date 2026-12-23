@@ -9,11 +9,11 @@ import { CitasFilters } from "./components/citas-filters";
 import { format } from "date-fns";
 
 interface CitasPageProps {
-  searchParams?: { from?: string; to?: string };
+  searchParams?: Promise<{ from?: string; to?: string }>;
 }
 
-export default async function CitasPage({
- searchParams }: CitasPageProps) {
+export default async function CitasPage(props: CitasPageProps) {
+  const searchParams = await props.searchParams;
   const permisos = await getSessionPermisos();
 
   if (!permisos?.includes("ver_citas")) {

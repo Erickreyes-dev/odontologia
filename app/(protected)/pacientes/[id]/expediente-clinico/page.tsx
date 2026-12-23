@@ -48,7 +48,8 @@ function TextAreaField({ name, label, value, placeholder }: { name: string; labe
   );
 }
 
-export default async function ExpedienteClinicoPage({ params }: { params: { id: string } }) {
+export default async function ExpedienteClinicoPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const permisos = await getSessionPermisos();
 
   if (!permisos?.includes("ver_pacientes")) {

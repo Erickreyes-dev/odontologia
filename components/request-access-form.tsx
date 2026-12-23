@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useEffect, useState } from "react";
-import { useFormState, useFormStatus } from "react-dom";
+import { useActionState, useEffect, useState } from "react";
+import { useFormStatus } from "react-dom";
 
 const initialState: RequestAccessFormState = {
   status: "idle",
@@ -24,7 +24,7 @@ function SubmitButton() {
 }
 
 export function RequestAccessForm() {
-  const [state, formAction] = useFormState(requestAccessAction, initialState);
+  const [state, formAction] = useActionState(requestAccessAction, initialState);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {

@@ -7,8 +7,8 @@ import { redirect } from "next/navigation";
 import { getPuestoById } from "../../actions";
 import { PuestoFormulario } from "../../components/Form";
 
-export default async function Edit({
- params }: { params: { id: string } }) {
+export default async function Edit(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   // Verificar si hay una sesión activa
 
   const permisos = await getSessionPermisos();

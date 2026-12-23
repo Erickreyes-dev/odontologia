@@ -1,342 +1,118 @@
 "use client";
 
+import { format } from "date-fns";
+import { es } from "date-fns/locale";
 import { useMemo, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { isTemporary, surfaceName, toothName } from "@/components/odontograma/anatomy";
+import { ColorDot, DentitionToggle, OdontogramaChart, ToothDetail } from "@/components/odontograma/chart";
+import { glyphOf, type Dentition, type OdontogramaEntry } from "@/components/odontograma/treatments";
+import { cn } from "@/lib/utils";
 
-type Surface = "M" | "D" | "V" | "L" | "O" | "FULL";
-type EstadoTratamiento = "bueno" | "malo";
-
-type OdontogramaEntry = {
-  toothId: number;
-  surface: Surface;
-  state?: EstadoTratamiento;
-  treatmentId: string;
-  treatmentName: string;
-  category: string;
-  color: string;
-  icon: string;
-};
+export type OdontogramaHistorialEntry = OdontogramaEntry & { fecha: string };
 
 interface PacienteOdontogramaResumenProps {
   treatedTeeth: number[];
-  odontogramaDetalle?: OdontogramaEntry[];
-  totalConsultasConOdontograma: number;
+  /** Todos los registros del paciente, del más reciente al más antiguo. */
+  odontogramaDetalle?: OdontogramaHistorialEntry[];
 }
 
-/* =========================
-   SUPERFICIES CENTRO
-========================= */
-const surfaceCenters: Record<Exclude<Surface, "FULL">, { x: number; y: number }> = {
-  V: { x: 50, y: 28 },
-  L: { x: 50, y: 78 },
-  M: { x: 28, y: 54 },
-  D: { x: 72, y: 54 },
-  O: { x: 50, y: 54 },
-};
+/** Estado actual: en cada cara manda el registro más reciente. El historial completo se muestra aparte. */
+function currentState(history: OdontogramaHistorialEntry[]) {
+  const seen = new Set<string>();
+  const implants = new Set<number>();
 
-/* =========================
-   FORMA DEL DIENTE (MEJORADA)
-========================= */
-function getToothShape(toothId: number) {
-  const lastDigit = toothId % 10;
+  return history.filter((entry) => {
+    const key = `${entry.toothId}-${entry.surface}-${entry.surface === "FULL" ? entry.treatmentId : ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (entry.surface !== "FULL") return true;
 
-  if (lastDigit === 3) {
-    return {
-      crown: "M35 18 Q50 4 65 18 L62 82 Q50 108 38 82 Z",
-      root: "M42 78 Q50 112 58 78",
-    };
-  }
+    const glyph = glyphOf(entry.treatmentId);
+    if (glyph === "implant") implants.add(entry.toothId);
+    // Un implante posterior ocupa el lugar de la pieza extraída.
+    return !(implants.has(entry.toothId) && (glyph === "cross" || glyph === "missing"));
+  });
+}
 
-  if ([4, 5].includes(lastDigit) && toothId < 50) {
-    return {
-      crown: "M28 20 H72 L66 86 H34 Z",
-      root: "M40 82 Q50 108 60 82",
-    };
-  }
+export function PacienteOdontogramaResumen({ treatedTeeth, odontogramaDetalle = [] }: PacienteOdontogramaResumenProps) {
+  const teeth = useMemo(
+    () => Array.from(new Set([...treatedTeeth, ...odontogramaDetalle.map((entry) => entry.toothId)])).sort((a, b) => a - b),
+    [treatedTeeth, odontogramaDetalle],
+  );
+  const firstTooth = odontogramaDetalle[0]?.toothId ?? teeth[0] ?? null;
+  const [dentition, setDentition] = useState<Dentition>(firstTooth && isTemporary(firstTooth) ? "temporal" : "permanente");
+  const [selectedTooth, setSelectedTooth] = useState<number | null>(firstTooth);
+  const current = useMemo(() => currentState(odontogramaDetalle), [odontogramaDetalle]);
+  const history = odontogramaDetalle.filter((entry) => entry.toothId === selectedTooth);
 
-  return {
-    crown: "M30 16 H70 L62 86 H38 Z",
-    root: "M40 82 Q46 108 50 100 Q54 108 60 82",
+  const showTooth = (toothId: number) => {
+    setDentition(isTemporary(toothId) ? "temporal" : "permanente");
+    setSelectedTooth(toothId);
   };
-}
-
-/* =========================
-   TOOTH SVG
-========================= */
-function ToothSummary({
-  toothId,
-  entries,
-  selected,
-  onClick,
-}: {
-  toothId: number;
-  entries: OdontogramaEntry[];
-  selected: boolean;
-  onClick: () => void;
-}) {
-  const surfaceEntries = entries.filter((e): e is OdontogramaEntry & { surface: Exclude<Surface, "FULL"> } => e.surface !== "FULL");
-  const fullEntry = entries.find((e) => e.surface === "FULL");
-  const bySurface = (s: Exclude<Surface, "FULL">) =>
-    surfaceEntries.find((e) => e.surface === s);
-
-  const fill = (s: Exclude<Surface, "FULL">) =>
-    bySurface(s)?.color ?? "transparent";
-
-  const shape = getToothShape(toothId);
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`rounded-xl border bg-white p-2 shadow-sm transition hover:shadow-md ${
-        selected ? "ring-2 ring-blue-500" : ""
-      }`}
-    >
-      <svg viewBox="0 0 100 120" className="h-24 w-20">
-
-        {/* sombra base */}
-        <ellipse cx="50" cy="112" rx="20" ry="6" fill="#000" opacity="0.10" />
-
-        {/* corona */}
-        <path
-          d={shape.crown}
-          fill="#ffffff"
-          stroke="#475569"
-          strokeWidth="1.6"
-          strokeLinejoin="round"
-        />
-
-        {/* brillo interno */}
-        <path
-          d={shape.crown}
-          fill="none"
-          stroke="#cbd5e1"
-          strokeWidth="0.8"
-          opacity="0.6"
-        />
-
-        {/* raíz */}
-        <path
-          d={shape.root}
-          fill="none"
-          stroke="#94a3b8"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-
-        {/* vestibular */}
-        <path d="M24 22h52L61 42H39z" fill={fill("V")} opacity="0.78" />
-
-        {/* lingual */}
-        <path d="M24 88h52L61 66H39z" fill={fill("L")} opacity="0.78" />
-
-        {/* mesial */}
-        <path d="M24 22v66l16-22V42z" fill={fill("M")} opacity="0.78" />
-
-        {/* distal */}
-        <path d="M76 22v66L60 66V42z" fill={fill("D")} opacity="0.78" />
-
-        {/* oclusal */}
-        <rect
-          x="39"
-          y="42"
-          width="22"
-          height="24"
-          rx="6"
-          fill={fill("O")}
-          opacity="0.82"
-        />
-
-        {/* borde oclusal interno */}
-        <rect
-          x="41"
-          y="44"
-          width="18"
-          height="20"
-          rx="5"
-          fill="none"
-          stroke="#94a3b8"
-          strokeWidth="0.8"
-          opacity="0.4"
-        />
-
-        {/* indicadores clínicos */}
-        {surfaceEntries.map((entry) => {
-          const c = surfaceCenters[entry.surface];
-          return (
-            <g key={`${entry.toothId}-${entry.surface}-${entry.treatmentId}`}>
-              <circle
-                cx={c.x}
-                cy={c.y}
-                r="6"
-                fill={entry.color}
-                stroke="white"
-                strokeWidth="2"
-              />
-              <circle
-                cx={c.x - 1}
-                cy={c.y - 1}
-                r="2"
-                fill="white"
-                opacity="0.5"
-              />
-            </g>
-          );
-        })}
-
-        {fullEntry && (
-          <g>
-            <rect x="18" y="16" width="64" height="76" rx="12" fill="none" stroke={fullEntry.color} strokeWidth="3" strokeDasharray="6 4" opacity="0.7" />
-            <circle cx="78" cy="18" r="7" fill={fullEntry.color} stroke="white" strokeWidth="2" />
-          </g>
-        )}
-
-        {/* número */}
-        <text
-          x="50"
-          y="116"
-          textAnchor="middle"
-          fontSize="12"
-          fontWeight="800"
-          fill="#0f172a"
-        >
-          {toothId}
-        </text>
-      </svg>
-    </button>
-  );
-}
-
-/* =========================
-   COMPONENTE PRINCIPAL
-========================= */
-export function PacienteOdontogramaResumen({
-  treatedTeeth,
-  odontogramaDetalle = [],
-  totalConsultasConOdontograma,
-}: PacienteOdontogramaResumenProps) {
-  const [showTemporary, setShowTemporary] = useState(false);
-  const [selectedTooth, setSelectedTooth] = useState<number | null>(
-    treatedTeeth[0] ?? odontogramaDetalle[0]?.toothId ?? null
-  );
-
-  const permanentQuadrants = [
-    { title: "Superior derecho", teeth: [18, 17, 16, 15, 14, 13, 12, 11] },
-    { title: "Superior izquierdo", teeth: [21, 22, 23, 24, 25, 26, 27, 28] },
-    { title: "Inferior izquierdo", teeth: [38, 37, 36, 35, 34, 33, 32, 31] },
-    { title: "Inferior derecho", teeth: [41, 42, 43, 44, 45, 46, 47, 48] },
-  ];
-
-  const temporaryQuadrants = [
-    { title: "Temporal sup. derecho", teeth: [55, 54, 53, 52, 51] },
-    { title: "Temporal sup. izquierdo", teeth: [61, 62, 63, 64, 65] },
-    { title: "Temporal inf. izquierdo", teeth: [75, 74, 73, 72, 71] },
-    { title: "Temporal inf. derecho", teeth: [81, 82, 83, 84, 85] },
-  ];
-
-  const quadrants = showTemporary
-    ? temporaryQuadrants
-    : permanentQuadrants;
-
-  const selectedEntries = useMemo(
-    () =>
-      odontogramaDetalle.filter(
-        (e) => e.toothId === selectedTooth
-      ),
-    [odontogramaDetalle, selectedTooth]
-  );
-
-  return (
-    <div className="space-y-4 rounded-xl border bg-slate-50/70 p-4">
-
-      {/* header */}
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant={!showTemporary ? "default" : "outline"}
-          onClick={() => setShowTemporary(false)}
-        >
-          Permanente
-        </Button>
-
-        <Button
-          size="sm"
-          variant={showTemporary ? "default" : "outline"}
-          onClick={() => setShowTemporary(true)}
-        >
-          Temporal
-        </Button>
-
-        <Badge variant="secondary">
-          {odontogramaDetalle.length} registros
-        </Badge>
-      </div>
-
-      {/* grid */}
-      <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
-
-        <div className="grid gap-4 xl:grid-cols-2">
-          {quadrants.map((q) => (
-            <section
-              key={q.title}
-              className="rounded-lg border bg-white p-3"
-            >
-              <h4 className="mb-2 text-sm font-semibold">
-                {q.title}
-              </h4>
-
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {q.teeth.map((id) => (
-                  <ToothSummary
-                    key={id}
-                    toothId={id}
-                    selected={selectedTooth === id}
-                    entries={odontogramaDetalle.filter(
-                      (e) => e.toothId === id
-                    )}
-                    onClick={() => setSelectedTooth(id)}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-
-        {/* panel */}
-        <aside className="space-y-3 rounded-lg border bg-white p-3">
-          <p className="text-sm font-semibold">
-            Detalle pieza {selectedTooth ?? "—"}
-          </p>
-
-          {selectedEntries.length ? (
-            selectedEntries.map((e) => (
-              <div
-                key={`${e.toothId}-${e.surface}-${e.treatmentId}`}
-                className="rounded-md border p-2 text-xs"
+    <div className="min-w-0 overflow-hidden rounded-xl border">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b p-3 sm:p-4">
+        <DentitionToggle value={dentition} onChange={setDentition} />
+        {teeth.length ? (
+          <div role="group" aria-label="Piezas con registros" className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-sm text-muted-foreground">Con registros</span>
+            {teeth.map((toothId) => (
+              <button
+                key={toothId}
+                type="button"
+                aria-pressed={selectedTooth === toothId}
+                onClick={() => showTooth(toothId)}
+                className={cn(
+                  "h-8 min-w-9 rounded-md border px-2 text-sm tabular-nums transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-600",
+                  selectedTooth === toothId ? "border-foreground font-semibold" : "text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                )}
               >
-                <p className="font-medium">
-                  {e.surface === "FULL" ? "Toda la pieza" : e.surface} · {e.treatmentName}
-                </p>
-                <p className="text-muted-foreground">
-                  {e.category}
-                </p>
-              </div>
-            ))
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              Selecciona una pieza.
-            </p>
-          )}
-        </aside>
+                {toothId}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">Este paciente todavía no tiene piezas registradas.</p>
+        )}
       </div>
 
-      {/* footer */}
-      <p className="text-sm text-muted-foreground">
-        {totalConsultasConOdontograma > 0
-          ? `Piezas tratadas: ${treatedTeeth.join(", ")}`
-          : "Sin registros odontológicos"}
-      </p>
+      <div className="bg-slate-50 p-3 dark:bg-slate-900/40 sm:p-5">
+        <OdontogramaChart dentition={dentition} entries={current} treatedTeeth={teeth} selectedTooth={selectedTooth} onToothPress={setSelectedTooth} />
+      </div>
+
+      {selectedTooth ? (
+        <div className="grid border-t md:grid-cols-[auto_minmax(0,1fr)] md:divide-x">
+          <div className="border-b p-4 md:min-w-80 md:border-b-0 md:p-5">
+            <h4 className="font-semibold">Pieza {selectedTooth}</h4>
+            <p className="mb-3 text-sm text-muted-foreground">{toothName(selectedTooth)}</p>
+            <ToothDetail toothId={selectedTooth} entries={current.filter((entry) => entry.toothId === selectedTooth)} />
+          </div>
+          <div className="min-w-0 p-4 md:p-5">
+            <h4 className="mb-2 font-semibold">Historial de la pieza</h4>
+            {history.length ? (
+              <ul className="max-h-60 divide-y overflow-y-auto text-sm">
+                {history.map((entry, index) => (
+                  <li key={index} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2.5">
+                    <ColorDot color={entry.color} />
+                    <span>{entry.treatmentName}</span>
+                    <span className="text-muted-foreground">
+                      {entry.surface === "FULL" ? "Pieza completa" : surfaceName(entry.toothId, entry.surface)}
+                    </span>
+                    <time dateTime={entry.fecha} suppressHydrationWarning className="ml-auto tabular-nums text-muted-foreground">
+                      {format(new Date(entry.fecha), "d MMM yyyy", { locale: es })}
+                    </time>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {treatedTeeth.includes(selectedTooth) ? "Pieza tratada, sin detalle guardado." : "Sin registros en esta pieza."}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

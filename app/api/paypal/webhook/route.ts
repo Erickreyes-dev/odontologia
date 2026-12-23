@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { finalizeOnboardingProvision } from "@/lib/onboarding-payment";
+import { finalizeSubscriptionPayment } from "@/lib/onboarding-payment";
 
 type PaypalWebhookEvent = {
   event_type?: string;
@@ -27,7 +27,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: "order_id no recibido" }, { status: 400 });
     }
 
-    const result = await finalizeOnboardingProvision(orderId);
+    // El contenido del webhook no se da por cierto: el pago y el monto se confirman consultando a PayPal.
+    const result = await finalizeSubscriptionPayment(orderId);
     if (!result.success) {
       return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
     }

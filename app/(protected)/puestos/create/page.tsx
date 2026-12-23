@@ -4,12 +4,12 @@ import NoAcceso from "@/components/noAccess";
 import { PlusCircle } from "lucide-react";
 import { PuestoFormulario } from "../components/Form";
 
-export default async function Create({
-
-  searchParams,
-}: {
-  searchParams?: { fromSetup?: string };
-}) {
+export default async function Create(
+  props: {
+    searchParams?: Promise<{ fromSetup?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const permisos = await getSessionPermisos();
 
   // Verifica permisos para crear puestos

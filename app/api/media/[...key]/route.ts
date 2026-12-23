@@ -12,7 +12,8 @@ function getTenantFolderFromKey(key: string) {
   return match ? { tenantFolder: match[1], folder: match[2] } : null;
 }
 
-export async function GET(_request: NextRequest, { params }: { params: { key: string[] } }) {
+export async function GET(_request: NextRequest, props: { params: Promise<{ key: string[] }> }) {
+  const params = await props.params;
   const key = params.key.join("/");
   const parsed = getTenantFolderFromKey(key);
   if (!parsed) return new NextResponse("Ruta de medio inválida", { status: 400 });

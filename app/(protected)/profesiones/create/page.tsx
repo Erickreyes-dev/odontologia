@@ -6,12 +6,12 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { ProfesionFormulario } from "../components/Form";
 
-export default async function Create({
-
-  searchParams,
-}: {
-  searchParams?: { fromSetup?: string };
-}) {
+export default async function Create(
+  props: {
+    searchParams?: Promise<{ fromSetup?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const permisos = await getSessionPermisos();
 
   const session = await getSession();

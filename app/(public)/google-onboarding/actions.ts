@@ -5,13 +5,12 @@ import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import { TENANT_PERMISSIONS } from "@/lib/permission-catalog";
 import { resolveCurrencyByCountry } from "@/lib/country-currency";
-import { encrypt, type UsuarioSesion } from "@/auth";
-import { cookies, headers } from "next/headers";
+import { createSession, type UsuarioSesion } from "@/lib/session";
+import { headers } from "next/headers";
 import { resolveTenantSlugFromHost } from "@/lib/tenant-host";
-import { getSessionCookieDomain } from "@/lib/session-cookie";
 import { calculateExpirationDateByPlan, isSubscriptionActive, resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { createPaypalOrderWithContext, getPaypalApprovalLink } from "@/lib/paypal";
-import { finalizeOnboardingProvision } from "@/lib/onboarding-payment";
+import { finalizeSubscriptionPayment } from "@/lib/onboarding-payment";
 import { Prisma } from "@/lib/generated/prisma";
 
 interface GoogleOnboardingInput {
@@ -147,19 +146,6 @@ async function preparePendingCheckout(params: {
   return approveLink;
 }
 
-async function createSession(payload: UsuarioSesion) {
-  const token = await encrypt(payload);
-  const domain = getSessionCookieDomain();
-  cookies().set("session", token, {
-    expires: new Date(Date.now() + 6 * 60 * 60 * 1000),
-    httpOnly: true,
-    path: "/",
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    ...(domain ? { domain } : {}),
-  });
-}
-
 function usernameFromEmail(email: string) {
   return email.split("@")[0].slice(0, 50);
 }
@@ -185,7 +171,7 @@ async function findGoogleUserByEmail(email: string) {
 }
 
 async function resolveTenantSlugForGoogle() {
-  const requestHeaders = headers();
+  const requestHeaders = await headers();
   const slugFromHeader = requestHeaders.get("x-tenant-slug")?.trim().toLowerCase();
   if (slugFromHeader) return slugFromHeader;
   return resolveTenantSlugFromHost(requestHeaders.get("host"));
@@ -473,7 +459,7 @@ export async function loginGoogleExistingTenant(credential: string): Promise<{ s
     if (!credential) return { success: false, error: "Credencial inválida" };
     const identity = await verifyGoogleCredential(credential);
     const tenantSlug = await resolveTenantSlugForGoogle();
-    const existingGoogleUser = await findUserForTenantGoogleLogin(identity.email, tenantSlug) ?? await findGoogleUserByEmail(identity.email);
+    const existingGoogleUser = (await findUserForTenantGoogleLogin(identity.email, tenantSlug)) ?? (await findGoogleUserByEmail(identity.email));
 
     if (!existingGoogleUser?.tenant || !existingGoogleUser.tenantId) {
       return { success: true, exists: false };
@@ -520,7 +506,7 @@ export async function finalizeGoogleOnboardingPayment(orderId: string, credentia
     if (!credential) return { success: false, error: "Debes confirmar tu cuenta Google para finalizar la activación" };
 
     const identity = await verifyGoogleCredential(credential);
-    const provisioning = await finalizeOnboardingProvision(orderId);
+    const provisioning = await finalizeSubscriptionPayment(orderId);
     if (!provisioning.success || !provisioning.tenantId || !provisioning.userId || !provisioning.tenantSlug) {
       return { success: false, error: provisioning.error ?? "No se pudo provisionar la suscripción" };
     }

@@ -24,7 +24,6 @@ export default function ResetPassword() {
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [username, setUsername] = useState<string>("");
 
   useEffect(() => {
     (async () => {
@@ -33,7 +32,6 @@ export default function ResetPassword() {
         router.replace("/");
         return;
       }
-      setUsername(session.User);
       setMounted(true);
     })();
   }, [router]);
@@ -45,7 +43,7 @@ export default function ResetPassword() {
 
   const onSubmit = (values: TSchemaResetPassword) => {
     startTransition(async () => {
-      const { error } = await resetPassword(values, username);
+      const { error } = await resetPassword(values);
       if (error) {
         form.setError("nueva", { message: error });
         return;

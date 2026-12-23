@@ -1,6 +1,7 @@
 "use server";
 
 import { getSession } from "@/auth";
+import { requirePermission } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { buildTenantLoginUrl } from "@/lib/tenant-url";
 import { TENANT_PERMISSIONS } from "@/lib/permission-catalog";
@@ -28,6 +29,8 @@ function calculatePackageAmountByPeriod(
 }
 
 export async function getTenantsData() {
+  await requirePermission("ver_tenants");
+
   const [paquetes, tenants, paidInvoices, pendingInvoices, pendingInvoiceTenants] = await Promise.all([
     prisma.paquete.findMany({ where: { activo: true }, orderBy: { nombre: "asc" } }),
     prisma.tenant.findMany({

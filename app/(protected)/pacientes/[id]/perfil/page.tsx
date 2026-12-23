@@ -12,12 +12,12 @@ import { PacientePerfil } from "./components/paciente-perfil";
 import { getSegurosActivos } from "@/app/(protected)/seguros/actions";
 import { prisma } from "@/lib/prisma";
 
-export default async function PacientePerfilPage({
-
-  params,
-}: {
-  params: { id: string };
-}) {
+export default async function PacientePerfilPage(
+  props: {
+    params: Promise<{ id: string }>;
+  }
+) {
+  const params = await props.params;
   const permisos = await getSessionPermisos();
   const session = await getSession();
 
@@ -51,14 +51,22 @@ export default async function PacientePerfilPage({
       id: true,
       piezasTratadas: true,
       odontogramaDetalle: true,
+      fechaConsulta: true,
+      cita: { select: { fechaHora: true } },
     },
   });
 
-  const odontogramaDetalleHistorico = consultasConOdontograma.flatMap((consulta) => {
+  const fechaDe = (consulta: (typeof consultasConOdontograma)[number]) => consulta.fechaConsulta ?? consulta.cita.fechaHora;
+
+  // Del registro más reciente al más antiguo: el odontograma muestra el último estado de cada cara.
+  const odontogramaDetalleHistorico = [...consultasConOdontograma]
+    .sort((a, b) => fechaDe(b).getTime() - fechaDe(a).getTime())
+    .flatMap((consulta) => {
     if (!consulta.odontogramaDetalle) return [];
     try {
       const parsed = JSON.parse(consulta.odontogramaDetalle);
-      return Array.isArray(parsed) ? parsed : [];
+      const fecha = fechaDe(consulta).toISOString();
+      return Array.isArray(parsed) ? parsed.map((entry) => ({ ...entry, fecha })).reverse() : [];
     } catch {
       return [];
     }
@@ -119,7 +127,6 @@ export default async function PacientePerfilPage({
         clinicInfo={clinicInfo}
         constancias={constancias}
         piezasTratadasHistoricas={piezasTratadasHistoricas}
-        totalConsultasConOdontograma={consultasConOdontograma.length}
         odontogramaDetalleHistorico={odontogramaDetalleHistorico}
         archivosPaciente={archivosPaciente}
         consultas={consultas}

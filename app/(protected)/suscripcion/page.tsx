@@ -5,12 +5,12 @@ import { resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { AlertTriangle, CreditCard } from "lucide-react";
 import Link from "next/link";
 
-export default async function SuscripcionPage({
-
-  searchParams,
-}: {
-  searchParams?: Record<string, string | string[] | undefined>;
-}) {
+export default async function SuscripcionPage(
+  props: {
+    searchParams?: Promise<Record<string, string | string[] | undefined>>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const session = await getSession();
 
   const tenant = session?.TenantId
