@@ -1,18 +1,14 @@
+import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 import { getEstadoResultados } from "../actions";
+import { getContabilidadCurrency } from "../currency";
 import { ContabilidadExcelButton } from "../components/contabilidad-excel-button";
 import { MonthYearFilter } from "../components/month-year-filter";
 import { EstadoResultadosPdfButton } from "./components/estado-resultados-pdf-button";
 
-const f = (v: number) => `L ${v.toLocaleString("es-HN", { minimumFractionDigits: 2 })}`;
+type RowProps = { l: string; v: number; b?: boolean; className?: string };
 
-function Row({ l, v, b = false, className = "" }: { l: string; v: number; b?: boolean; className?: string }) {
-  return <div className={`flex justify-between py-1 ${b ? "font-bold" : ""} ${className}`}><span>{l}</span><span>{f(v)}</span></div>;
-}
-
-function RowsByType({ items }: { items: Record<string, number> }) {
-  const entries = Object.entries(items);
-  if (entries.length === 0) return <Row l="Sin movimientos" v={0} />;
-  return entries.map(([k, v]) => <Row key={k} l={k} v={v} />);
+function MoneyRow({ l, v, b = false, className = "", currency }: RowProps & { currency: TenantCurrencyDisplay }) {
+  return <div className={`flex justify-between py-1 ${b ? "font-bold" : ""} ${className}`}><span>{l}</span><span>{formatMoneyAmount(v, currency)}</span></div>;
 }
 
 export default async function EstadoResultadosPage(props: { searchParams: Promise<{ month?: string; year?: string }> }) {
@@ -20,13 +16,19 @@ export default async function EstadoResultadosPage(props: { searchParams: Promis
   const d = new Date();
   const month = Number(searchParams.month ?? d.getMonth() + 1);
   const year = Number(searchParams.year ?? d.getFullYear());
-  const r = await getEstadoResultados(year, month);
+  const [r, currency] = await Promise.all([getEstadoResultados(year, month), getContabilidadCurrency()]);
+  const Row = (props: RowProps) => <MoneyRow {...props} currency={currency} />;
+  const RowsByType = ({ items }: { items: Record<string, number> }) => {
+    const entries = Object.entries(items);
+    if (entries.length === 0) return <Row l="Sin movimientos" v={0} />;
+    return entries.map(([k, v]) => <Row key={k} l={k} v={v} />);
+  };
   return (
     <div className="space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Estado de resultados</h1>
         <div className="flex flex-wrap items-start gap-2">
-          <EstadoResultadosPdfButton data={r} />
+          <EstadoResultadosPdfButton data={r} currency={currency} />
           <ContabilidadExcelButton />
         </div>
       </div>

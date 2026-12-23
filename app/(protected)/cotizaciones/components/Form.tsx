@@ -10,6 +10,7 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { CalendarIcon, Loader2, Plus, Trash2 } from "lucide-react";
 
+import { Money } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
@@ -412,10 +413,7 @@ export function CotizacionFormulario({
                             />
                           </TableCell>
                           <TableCell className="text-right font-medium">
-                            L.{" "}
-                            {subtotal.toLocaleString("es-HN", {
-                              minimumFractionDigits: 2,
-                            })}
+                            <Money value={subtotal} />
                           </TableCell>
                           <TableCell>
                             <Controller
@@ -551,10 +549,7 @@ export function CotizacionFormulario({
                         />
 
                         <div className="text-right font-semibold">
-                          Subtotal: L.{" "}
-                          {subtotal.toLocaleString("es-HN", {
-                            minimumFractionDigits: 2,
-                          })}
+                          Subtotal: <Money value={subtotal} />
                         </div>
                       </CardContent>
                     </Card>
@@ -569,10 +564,7 @@ export function CotizacionFormulario({
             <div className="mt-4 flex justify-end">
               <div className="bg-muted px-4 py-2 rounded-md">
                 <span className="text-lg font-semibold">
-                  Total: L.{" "}
-                  {calcularTotal().toLocaleString("es-HN", {
-                    minimumFractionDigits: 2,
-                  })}
+                  Total: <Money value={calcularTotal()} />
                 </span>
               </div>
             </div>

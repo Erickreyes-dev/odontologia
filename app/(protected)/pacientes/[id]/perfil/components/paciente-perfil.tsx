@@ -2,6 +2,7 @@
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { useWhatsappWeb } from "@/components/whatsapp-web";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,7 @@ import { es } from "date-fns/locale";
 import {
   CalendarPlus,
   Mail,
+  MessageCircle,
   MapPin,
   Phone,
   Shield,
@@ -45,6 +47,8 @@ import { Cotizacion, ESTADOS_COTIZACION } from "@/app/(protected)/cotizaciones/s
 import { PlanTratamiento, ESTADOS_PLAN } from "@/app/(protected)/planes-tratamiento/schema";
 import { FinanciamientoDetalle, PagoWithRelations } from "@/app/(protected)/pagos/schema";
 import { METODOS_PAGO, ESTADOS_PAGO } from "@/app/(protected)/pagos/schema";
+import { Money } from "@/components/tenant-currency";
+import { useTenantCurrency } from "@/hooks/use-tenant-currency";
 import { Progress } from "@/components/ui/progress";
 import { generateCotizacionPDF } from "@/lib/pdf/cotizacion-pdf";
 import { ClipboardList } from "lucide-react";
@@ -281,10 +285,12 @@ export function PacientePerfil({
   // Calcular planes activos
   const planesActivos = planes.filter((p) => p.estado === "ACTIVO");
 
+  const currency = useTenantCurrency();
   const handleDownloadPDF = (cotizacion: Cotizacion) => {
-    generateCotizacionPDF(cotizacion, paciente, clinicInfo);
+    generateCotizacionPDF(cotizacion, paciente, clinicInfo, currency);
   };
 
+  const { abrirWhatsapp } = useWhatsappWeb();
   const [openConstanciaDialog, setOpenConstanciaDialog] = useState(false);
   const [motivoConstancia, setMotivoConstancia] = useState("");
   const [diasReposo, setDiasReposo] = useState(1);
@@ -448,6 +454,11 @@ export function PacientePerfil({
                   Editar
                 </Button>
               </Link>
+
+              <Button variant="outline" className="flex-1 sm:flex-none" onClick={() => abrirWhatsapp("paciente", paciente.id)}>
+                <MessageCircle className="h-4 w-4 mr-2" />
+                WhatsApp
+              </Button>
 
               <Link href={`/pacientes/${paciente.id}/expediente-clinico`} className="flex-1 sm:flex-none">
                 <Button variant="outline" className="w-full">
@@ -1023,7 +1034,7 @@ export function PacientePerfil({
                           </div>
                         </TableCell>
                         <TableCell className="font-medium">
-                          L. {cotizacion.total?.toLocaleString("es-HN", { minimumFractionDigits: 2 })}
+                          <Money value={cotizacion.total ?? 0} />
                         </TableCell>
                         <TableCell>{getEstadoCotizacionBadge(cotizacion.estado)}</TableCell>
                         <TableCell>
@@ -1067,7 +1078,7 @@ export function PacientePerfil({
                             {getEstadoCotizacionBadge(cotizacion.estado)}
                           </div>
                           <p className="text-lg font-semibold text-primary">
-                            L. {cotizacion.total?.toLocaleString("es-HN", { minimumFractionDigits: 2 })}
+                            <Money value={cotizacion.total ?? 0} />
                           </p>
                           {cotizacion.detalles && cotizacion.detalles.length > 0 && (
                             <div className="text-sm text-muted-foreground">
@@ -1368,7 +1379,7 @@ export function PacientePerfil({
                           {format(new Date(pago.fechaPago), "PPP", { locale: es })}
                         </TableCell>
                         <TableCell className="font-mono font-medium">
-                          L {pago.monto.toLocaleString("es-HN")}
+                          <Money value={pago.monto} />
                         </TableCell>
                         <TableCell>{getMetodoPagoLabel(pago.metodo)}</TableCell>
                         <TableCell>{getEstadoPagoBadge(pago.estado)}</TableCell>
@@ -1388,7 +1399,7 @@ export function PacientePerfil({
                       <div className="flex justify-between items-start">
                         <div>
                           <p className="font-medium">
-                            L {pago.monto.toLocaleString("es-HN")}
+                            <Money value={pago.monto} />
                           </p>
                           <p className="text-sm text-muted-foreground">
                             {format(new Date(pago.fechaPago), "PPP", { locale: es })} · {getMetodoPagoLabel(pago.metodo)}

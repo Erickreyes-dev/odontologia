@@ -3,6 +3,8 @@
 import { ColumnDef } from "@tanstack/react-table";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { Money } from "@/components/tenant-currency";
+import { WhatsappButton } from "@/components/whatsapp-web";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { OrdenCobroWithRelations } from "../schema";
@@ -66,17 +68,17 @@ export function getColumns(options?: GetColumnsOptions): ColumnDef<OrdenCobroWit
     {
       accessorKey: "monto",
       header: "Monto",
-      cell: ({ row }) => `L. ${Number(row.getValue("monto")).toFixed(2)}`,
+      cell: ({ row }) => <Money value={Number(row.getValue("monto"))} />,
     },
     {
       accessorKey: "montoAbonado",
       header: "Abonado",
-      cell: ({ row }) => `L. ${Number(row.original.montoAbonado ?? 0).toFixed(2)}`,
+      cell: ({ row }) => <Money value={Number(row.original.montoAbonado ?? 0)} />,
     },
     {
       accessorKey: "saldoPendiente",
       header: "Saldo",
-      cell: ({ row }) => `L. ${Number(row.original.saldoPendiente ?? row.original.monto).toFixed(2)}`,
+      cell: ({ row }) => <Money value={Number(row.original.saldoPendiente ?? row.original.monto)} />,
     },
     {
       accessorKey: "estado",
@@ -99,6 +101,7 @@ export function getColumns(options?: GetColumnsOptions): ColumnDef<OrdenCobroWit
                 Pagar
               </Button>
             )}
+            {orden.estado === "PENDIENTE" && <WhatsappButton tipo="orden_cobro" id={orden.id} titulo="Recordar pago por WhatsApp" />}
             {orden.estado === "PENDIENTE" && onAnular && (
               <Button
                 variant="ghost"

@@ -8,12 +8,11 @@ import { CalendarIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Catalogs } from "./egreso-form";
 import { EgresosTable, type EgresoRow } from "./egresos-table";
-
-const f = (v: number) => `L ${Number(v ?? 0).toLocaleString("es-HN", { minimumFractionDigits: 2 })}`;
 
 function parseDate(value: string) {
   if (!value) return null;
@@ -21,7 +20,7 @@ function parseDate(value: string) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function EgresosClient({ data, catalogs }: { data: EgresoRow[]; catalogs: Catalogs }) {
+export function EgresosClient({ data, catalogs, currency }: { data: EgresoRow[]; catalogs: Catalogs; currency: TenantCurrencyDisplay }) {
   const [range, setRange] = useState<DateRange | undefined>(() => ({
     from: startOfDay(startOfMonth(new Date())),
     to: endOfDay(new Date()),
@@ -70,11 +69,11 @@ export function EgresosClient({ data, catalogs }: { data: EgresoRow[]; catalogs:
       <div className="grid gap-3 md:grid-cols-3">
         <div className="rounded-lg border p-4">
           <p className="text-sm text-muted-foreground">Total egresos</p>
-          <p className="text-2xl font-semibold">{f(totalEgresos)}</p>
+          <p className="text-2xl font-semibold">{formatMoneyAmount(totalEgresos, currency)}</p>
           <p className="text-xs text-muted-foreground">{filteredData.length} {filteredData.length === 1 ? "registro" : "registros"}</p>
         </div>
       </div>
-      <EgresosTable data={filteredData} catalogs={catalogs} />
+      <EgresosTable data={filteredData} catalogs={catalogs} currency={currency} />
     </>
   );
 }

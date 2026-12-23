@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { Money } from "@/components/tenant-currency";
+import { WhatsappButton } from "@/components/whatsapp-web";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -82,13 +84,14 @@ export default function OrdenesCobroListMobile({ ordenes, onAnular, onPagar }: O
                     </p>
                   </div>
                   <div className="text-right space-y-2">
-                    <p className="font-mono font-medium">L. {orden.monto.toFixed(2)}</p>
+                    <p className="font-mono font-medium"><Money value={orden.monto} /></p>
                     {getEstadoBadge(orden.estado)}
                   </div>
                 </div>
 
-                {orden.estado === "PENDIENTE" && (onAnular || onPagar) && (
+                {orden.estado === "PENDIENTE" && (
                   <div className="flex justify-end gap-2">
+                    <WhatsappButton tipo="orden_cobro" id={orden.id} titulo="Recordar pago por WhatsApp" />
                     {onPagar && (
                       <Button variant="outline" size="sm" onClick={() => onPagar(orden.id)}>
                         Pagar

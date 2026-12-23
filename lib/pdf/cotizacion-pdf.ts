@@ -5,6 +5,7 @@ import { Cotizacion } from "@/app/(protected)/cotizaciones/schema";
 import { Paciente } from "@/app/(protected)/pacientes/schema";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { formatMoneyPdf, type TenantCurrencyDisplay } from "@/lib/currency-format";
 
 type ClinicInfo = {
   nombre: string;
@@ -15,7 +16,8 @@ type ClinicInfo = {
 export function generateCotizacionPDF(
   cotizacion: Cotizacion,
   paciente: Paciente,
-  clinicInfo: ClinicInfo
+  clinicInfo: ClinicInfo,
+  currency: TenantCurrencyDisplay
 ) {
   const doc = new jsPDF();
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -29,9 +31,7 @@ export function generateCotizacionPDF(
     doc.text(text, (pageWidth - textWidth) / 2, y);
   };
 
-  const formatCurrency = (amount: number) => {
-    return `L. ${amount.toLocaleString("es-HN", { minimumFractionDigits: 2 })}`;
-  };
+  const formatCurrency = (amount: number) => formatMoneyPdf(amount, currency);
 
   // Header - Clinic Info
   doc.setFont("helvetica", "bold");

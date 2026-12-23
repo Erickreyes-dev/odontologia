@@ -26,6 +26,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useWhatsappWeb } from "@/components/whatsapp-web";
 import Link from "next/link";
 import { Paciente, PacienteConUltimaConsulta } from "../schema";
 import { deletePaciente } from "../actions";
@@ -244,6 +245,7 @@ function ActionsCell({ paciente: paciente }: { paciente: Paciente }) {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const router = useRouter();
+  const { abrirWhatsapp } = useWhatsappWeb();
 
   const handleDelete = async () => {
     if (!paciente.id) return;
@@ -291,6 +293,7 @@ function ActionsCell({ paciente: paciente }: { paciente: Paciente }) {
           <Link href={`/citas/create?pacienteId=${paciente.id}`}>
             <DropdownMenuItem>Agendar Cita</DropdownMenuItem>
           </Link>
+          <DropdownMenuItem onClick={() => abrirWhatsapp("paciente", paciente.id)}>Enviar WhatsApp</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 

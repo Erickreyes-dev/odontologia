@@ -1,6 +1,7 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
+import { WhatsappButton } from "@/components/whatsapp-web";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -144,6 +145,7 @@ export function PlanListMobile({ planes }: PlanListMobileProps) {
                   </div>
 
                   <div className="flex gap-2 pt-2">
+                    <WhatsappButton tipo="plan" id={plan.id} titulo="Enviar plan por WhatsApp" />
                     <Link href={`/planes-tratamiento/${plan.id}`} className="flex-1">
                       <Button variant="outline" size="sm" className="w-full">
                         <Eye className="h-4 w-4 mr-1" />

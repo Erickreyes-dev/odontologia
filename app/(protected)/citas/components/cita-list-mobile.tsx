@@ -6,6 +6,7 @@ import { Cita, ESTADOS_CITA } from "../schema";
 import { Info, Pencil, Plus, Search, Trash2, Stethoscope } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
+import { useWhatsappWeb } from "@/components/whatsapp-web";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -94,6 +95,7 @@ export default function CitaListMobile({
   const [citaToDelete, setCitaToDelete] = useState<Cita | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const router = useRouter();
+  const { abrirWhatsapp } = useWhatsappWeb();
 
   useEffect(() => {
     setCitas(initialData);
@@ -297,6 +299,12 @@ export default function CitaListMobile({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuLabel>WhatsApp</DropdownMenuLabel>
+                        {c.estado === "programada" && (
+                          <DropdownMenuItem onClick={() => abrirWhatsapp("recordatorio_cita", c.id)}>Enviar recordatorio</DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem onClick={() => abrirWhatsapp("cita", c.id)}>Enviar datos de la cita</DropdownMenuItem>
+                        <DropdownMenuSeparator />
                         <DropdownMenuLabel>Cambiar estado</DropdownMenuLabel>
                         {ESTADOS_CITA.filter((e) => e.value !== c.estado).map(
                           (estado) => (

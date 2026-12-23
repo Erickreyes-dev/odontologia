@@ -2,6 +2,7 @@
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { WhatsappButton } from "@/components/whatsapp-web";
 import { Button } from "@/components/ui/button";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -68,6 +69,7 @@ export function PagosListMobile({ pagos, onDownloadRecibo, onEditFecha }: PagosL
               <div className="text-right">
                 <p className="font-mono font-medium">{formatMoneyAmount(pago.monto, currency)}</p>
                 {getEstadoBadge(pago.estado)}
+                <WhatsappButton tipo="pago" id={pago.id} titulo="Enviar pago por WhatsApp" />
               </div>
             </div>
             {(onDownloadRecibo || onEditFecha) && (

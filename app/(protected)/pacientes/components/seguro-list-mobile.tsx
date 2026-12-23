@@ -7,6 +7,7 @@ import { calcularEdad } from "@/lib/utils";
 import { Info, Pencil, Plus, Search, CalendarPlus, User } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
+import { WhatsappButton } from "@/components/whatsapp-web";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -108,6 +109,7 @@ export default function PacienteListMobile({ initialData, initialPage, initialPa
                     </div>
 
                     <div className="flex items-center gap-1 ml-2 flex-shrink-0">
+                      <WhatsappButton tipo="paciente" id={p.id} titulo="Enviar WhatsApp" />
                       <Link href={`/pacientes/${p.id}/perfil`}>
                         <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full">
                           <User className="h-4 w-4" />

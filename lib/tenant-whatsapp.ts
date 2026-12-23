@@ -61,14 +61,6 @@ export function toInternationalWhatsappPhone(phone: string, countryCode?: string
   return digits;
 }
 
-export function formatWhatsappMoney(amount: number, currency = "HNL") {
-  return new Intl.NumberFormat("es-HN", {
-    style: "currency",
-    currency,
-    minimumFractionDigits: 2,
-  }).format(amount);
-}
-
 export function formatWhatsappDate(date: Date) {
   return new Intl.DateTimeFormat("es-HN", {
     dateStyle: "full",

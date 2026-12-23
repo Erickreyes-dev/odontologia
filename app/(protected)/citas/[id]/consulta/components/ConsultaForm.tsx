@@ -20,6 +20,7 @@ import {
   User,
 } from "lucide-react";
 
+import { CurrencySymbol, Money } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -602,7 +603,7 @@ export function ConsultaForm({
                         control={form.control}
                         render={({ field: f }) => (
                           <div className="space-y-2">
-                            <FieldLabel>Precio (L)</FieldLabel>
+                            <FieldLabel>Precio (<CurrencySymbol />)</FieldLabel>
                             <Input
                               type="number"
                               step="0.01"
@@ -715,7 +716,7 @@ export function ConsultaForm({
                                 {productos.map((producto) => (
                                   <SelectItem key={producto.id} value={producto.id}>
                                     {producto.nombre} · Stock: {producto.stock}
-                                    {producto.tipo === "VENTA" ? ` · Venta L ${Number(producto.precioVenta ?? 0).toFixed(2)}` : ""}
+                                    {producto.tipo === "VENTA" ? <> · Venta <Money value={Number(producto.precioVenta ?? 0)} /></> : null}
                                   </SelectItem>
                                 ))}
                               </SelectContent>
@@ -898,7 +899,7 @@ export function ConsultaForm({
                               <SelectItem value="none">Sin promoción</SelectItem>
                               {promociones.map((promo) => (
                                 <SelectItem key={promo.id} value={promo.id}>
-                                  {promo.nombre} · L {promo.precioPromocional.toFixed(2)}
+                                  {promo.nombre} · <Money value={promo.precioPromocional} />
                                 </SelectItem>
                               ))}
                             </SelectContent>

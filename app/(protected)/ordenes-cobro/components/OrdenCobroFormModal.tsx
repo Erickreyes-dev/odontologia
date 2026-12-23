@@ -10,6 +10,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { CurrencySymbol } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -199,7 +200,7 @@ export function OrdenCobroFormModal({
 
           {/* MONTO */}
           <Field>
-            <FieldLabel>Monto (L)</FieldLabel>
+            <FieldLabel>Monto (<CurrencySymbol />)</FieldLabel>
             <Input
               type="number"
               disabled={Boolean(financiamientoId)}

@@ -1,6 +1,7 @@
 import { getSessionPermisos } from "@/auth";
 import HeaderComponent from "@/components/HeaderComponent";
 import NoAcceso from "@/components/noAccess";
+import { Money } from "@/components/tenant-currency";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ExportExcelButton } from "@/components/export-excel-button";
@@ -39,7 +40,7 @@ export default async function PromocionesPage() {
               <Badge variant={promo.activo ? "default" : "secondary"}>{promo.activo ? "Activa" : "Inactiva"}</Badge>
             </div>
             <p className="text-muted-foreground">{promo.descripcion || "Sin descripción"}</p>
-            <p className="mt-1">Normal: L {promo.precioReferencial.toFixed(2)} · Promo: L {promo.precioPromocional.toFixed(2)}</p>
+            <p className="mt-1">Normal: <Money value={promo.precioReferencial} /> · Promo: <Money value={promo.precioPromocional} /></p>
             <p className="text-muted-foreground">Servicios: {promo.servicios.length}</p>
             {permisos.includes("editar_promociones") && promo.id && (
               <Link href={`/promociones/${promo.id}/edit`} className="inline-block mt-2 text-primary">Editar</Link>

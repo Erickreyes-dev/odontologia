@@ -16,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { CurrencySymbol } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
@@ -578,7 +579,7 @@ console.log("🚀 ~ PlanFormulario ~ form:", form.formState.defaultValues)
                                   control={form.control}
                                   render={({ field: f }) => (
                                     <div className="space-y-2">
-                                      <Label>Precio (L)</Label>
+                                      <Label>Precio (<CurrencySymbol />)</Label>
                                       <Input
                                         type="number"
                                         step="0.01"

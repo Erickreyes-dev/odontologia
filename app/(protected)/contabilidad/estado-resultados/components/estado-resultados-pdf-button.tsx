@@ -2,6 +2,7 @@
 
 import { Download } from "lucide-react";
 import { jsPDF } from "jspdf";
+import { formatMoneyPdf, type TenantCurrencyDisplay } from "@/lib/currency-format";
 
 type EstadoResultadosPdfData = {
   month: number;
@@ -28,9 +29,10 @@ type EstadoResultadosPdfData = {
 };
 
 const months = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
-const money = (value: number) => `L ${value.toLocaleString("es-HN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export function EstadoResultadosPdfButton({ data }: { data: EstadoResultadosPdfData }) {
+export function EstadoResultadosPdfButton({ data, currency }: { data: EstadoResultadosPdfData; currency: TenantCurrencyDisplay }) {
+  const money = (value: number) => formatMoneyPdf(value, currency);
+
   const downloadPdf = () => {
     const doc = new jsPDF({ unit: "mm", format: "a4" });
     const pageWidth = doc.internal.pageSize.getWidth();

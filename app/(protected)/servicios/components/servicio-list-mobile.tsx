@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { Money } from "@/components/tenant-currency";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -63,7 +64,7 @@ export default function ServicioListMobile({ servicios }: ServicioListMobileProp
                     {servicio.descripcion || "Sin descripción"}
                   </p>
                   <div className="text-sm text-muted-foreground flex flex-wrap gap-3">
-                    <span>Precio: L. {servicio.precioBase.toFixed(2)}</span>
+                    <span>Precio: <Money value={servicio.precioBase} /></span>
                     <span>Duración: {servicio.duracionMin} min</span>
                   </div>
                 </div>

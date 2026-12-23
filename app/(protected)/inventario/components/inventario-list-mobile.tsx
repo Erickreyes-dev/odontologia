@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { Money } from "@/components/tenant-currency";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -74,7 +75,7 @@ export default function InventarioListMobile({ productos }: InventarioListMobile
                     <span>Mínimo: {producto.stockMinimo}</span>
                     <span>Tipo: {producto.tipo === "VENTA" ? "Venta" : "Consumible"}</span>
                     {producto.tipo === "VENTA" ? (
-                      <span>Precio: L {Number(producto.precioVenta ?? 0).toFixed(2)}</span>
+                      <span>Precio: <Money value={Number(producto.precioVenta ?? 0)} /></span>
                     ) : null}
                     {producto.unidad && <span>Unidad: {producto.unidad}</span>}
                   </div>

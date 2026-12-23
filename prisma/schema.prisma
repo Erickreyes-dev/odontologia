@@ -94,6 +94,7 @@ model Tenant {
   tenantInvoices         TenantInvoice[]
   whatsappConnections    WhatsappConnection[]
   whatsappMessages       WhatsappMessage[]
+  whatsappWebEnvios      WhatsappWebEnvio[]
   auditLogs              AuditLog[]
   paquete                Paquete?                    @relation(fields: [paqueteId], references: [id])
 
@@ -210,6 +211,26 @@ model WhatsappMessage {
 
   @@index([connectionId, phone, direction, createAt])
   @@index([tenantId, createAt])
+}
+
+// Mensajes que el personal abrió en WhatsApp Web. `numero` va de 1 al límite diario: el índice único
+// impide pasarse aunque dos personas envíen a la vez.
+model WhatsappWebEnvio {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  tenantId     String   @db.VarChar(36)
+  usuarioId    String?  @db.VarChar(36)
+  pacienteId   String   @db.VarChar(36)
+  tipo         String   @db.VarChar(30)
+  referenciaId String   @db.VarChar(36)
+  telefono     String   @db.VarChar(20)
+  // Día (AAAA-MM-DD) en la zona horaria de la clínica
+  dia          String   @db.VarChar(10)
+  numero       Int
+  createAt     DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, dia, numero])
 }
 
 model Permiso {

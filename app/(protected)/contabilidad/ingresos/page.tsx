@@ -1,4 +1,5 @@
 import { getAccountingCatalogs, getIngresos, syncIngresosFromPagos } from "../actions";
+import { getContabilidadCurrency } from "../currency";
 import { Button } from "@/components/ui/button";
 import { IngresoForm } from "./components/ingreso-form";
 import { IngresosTable } from "./components/ingresos-table";
@@ -19,7 +20,7 @@ function summarizeHonorarios(honorarios: { porcentaje: unknown; comision: unknow
 }
 
 export default async function IngresosPage(){
-  const [ingresos,c]=await Promise.all([getIngresos(),getAccountingCatalogs()]);
+  const [ingresos,c,currency]=await Promise.all([getIngresos(),getAccountingCatalogs(),getContabilidadCurrency()]);
   const rows = ingresos.map((i)=>({ id:i.id, fecha:dateInput(i.fecha), tipoIngresoId:i.tipoIngresoId, tipo:i.tipoIngreso.nombre, paciente:i.paciente?`${i.paciente.nombre} ${i.paciente.apellido}`:"-", doctor:i.medico?`${i.medico.empleado.nombre} ${i.medico.empleado.apellido}`:"-", concepto:i.concepto, monto:Number(i.monto), metodoPago:i.metodoPago ?? "", origen:i.origen, comentario:i.comentario ?? "", editable:i.editable && i.origen === "MANUAL", ...summarizeHonorarios(i.tipoIngreso.nombre === "Servicio" ? i.honorarios : []) }));
-  return <div className="space-y-4 p-4"><div className="flex items-center justify-between"><h1 className="text-2xl font-bold">Ingresos</h1><form action={syncIngresosFromPagos}><Button>Sincronizar pagos</Button></form></div><IngresoForm tiposIngreso={c.tiposIngreso}/><IngresosTable data={rows} tiposIngreso={c.tiposIngreso.map(t=>({id:t.id,nombre:t.nombre}))}/></div>
+  return <div className="space-y-4 p-4"><div className="flex items-center justify-between"><h1 className="text-2xl font-bold">Ingresos</h1><form action={syncIngresosFromPagos}><Button>Sincronizar pagos</Button></form></div><IngresoForm tiposIngreso={c.tiposIngreso}/><IngresosTable data={rows} currency={currency} tiposIngreso={c.tiposIngreso.map(t=>({id:t.id,nombre:t.nombre}))}/></div>
 }

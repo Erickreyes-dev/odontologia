@@ -16,6 +16,7 @@ import {
 import { MoreHorizontal, Eye, Pencil } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { useWhatsappWeb } from "@/components/whatsapp-web";
 import Link from "next/link";
 import { PlanTratamiento, ESTADOS_PLAN } from "../schema";
 import { Progress } from "@/components/ui/progress";
@@ -129,6 +130,7 @@ export const columns: ColumnDef<PlanTratamiento>[] = [
 
 function ActionsCell({ plan }: { plan: PlanTratamiento }) {
   const router = useRouter();
+  const { abrirWhatsapp } = useWhatsappWeb();
 
   const handleSendEmail = async () => {
     if (!plan.id) return;
@@ -158,6 +160,7 @@ function ActionsCell({ plan }: { plan: PlanTratamiento }) {
       <DropdownMenuContent align="end">
         <DropdownMenuLabel>Acciones</DropdownMenuLabel>
         <DropdownMenuItem onClick={handleSendEmail}>Enviar por email</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => abrirWhatsapp("plan", plan.id)}>Enviar por WhatsApp</DropdownMenuItem>
         <DropdownMenuSeparator />
         <Link href={`/planes-tratamiento/${plan.id}`}>
           <DropdownMenuItem className="cursor-pointer">

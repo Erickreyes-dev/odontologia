@@ -6,11 +6,11 @@ import { MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 import { DataTable } from "../components/data-table";
 import { EquipoInstrumentoForm } from "./equipo-form";
 
 export type EquipoInstrumentoRow = { id:string; nombre:string; descripcion:string; cantidad:number; costoTotal:number; activo:boolean; fecha:string };
-const f = (v: number) => `L ${Number(v ?? 0).toLocaleString("es-HN", { minimumFractionDigits: 2 })}`;
 
 function Actions({ row }: { row: EquipoInstrumentoRow }) {
   const [open, setOpen] = useState(false);
@@ -31,13 +31,13 @@ function Actions({ row }: { row: EquipoInstrumentoRow }) {
   );
 }
 
-export function EquiposInstrumentosTable({ data }: { data: EquipoInstrumentoRow[] }) {
+export function EquiposInstrumentosTable({ data, currency }: { data: EquipoInstrumentoRow[]; currency: TenantCurrencyDisplay }) {
   const columns: ColumnDef<EquipoInstrumentoRow>[] = [
     { accessorKey: "fecha", header: "Fecha" },
     { accessorKey: "nombre", header: "Nombre" },
     { accessorKey: "descripcion", header: "Descripción" },
     { accessorKey: "cantidad", header: "Cantidad" },
-    { accessorKey: "costoTotal", header: "Costo total", cell: ({ row }) => f(row.original.costoTotal) },
+    { accessorKey: "costoTotal", header: "Costo total", cell: ({ row }) => formatMoneyAmount(row.original.costoTotal, currency) },
     { accessorKey: "activo", header: "Estado", cell: ({ row }) => row.original.activo ? "Activo" : "Inactivo" },
     { id: "actions", header: "Acciones", cell: ({ row }) => <Actions row={row.original} /> },
   ];

@@ -12,7 +12,9 @@ import { EmailService } from "@/lib/sendEmail";
 import { generateCotizacionEmailHtml } from "@/lib/templates/clinical-notifications";
 import { getTenantEmailBranding } from "@/lib/tenant-branding";
 import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-mailer";
-import { formatWhatsappDate, formatWhatsappMoney, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
+import { formatWhatsappDate, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
+import { formatMoneyAmount } from "@/lib/currency-format";
+import { getTenantCurrency } from "@/lib/tenant-currency";
 
 /**
  * Obtiene todas las cotizaciones
@@ -212,6 +214,7 @@ export async function createCotizacion(
           medicoNombre: doctorName,
           fecha: cotizacion.fecha,
           total: Number(cotizacion.total),
+          currency: await getTenantCurrency(cotizacion.tenantId),
           estado: cotizacion.estado,
           servicios: cotizacion.detalles.map((d) => d.servicio.nombre),
           clinicLogoBase64,
@@ -448,6 +451,7 @@ export async function sendCotizacionEmail(
         medicoNombre: doctorName,
         fecha: cotizacion.fecha,
         total: Number(cotizacion.total),
+        currency: await getTenantCurrency(cotizacion.tenantId),
         estado: cotizacion.estado,
         servicios: cotizacion.detalles.map((d) => d.servicio.nombre),
         clinicLogoBase64,
@@ -494,6 +498,8 @@ export async function sendCotizacionWhatsapp(
       cotizacion.detalles.length > 8 ? `• Y ${cotizacion.detalles.length - 8} servicio(s) adicional(es)` : null,
     ].filter(Boolean);
 
+    const currency = await getTenantCurrency(cotizacion.tenantId);
+
     return sendTenantWhatsappTextMessage({
       to: cotizacion.paciente.telefono,
       recipientName: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
@@ -501,7 +507,7 @@ export async function sendCotizacionWhatsapp(
         "Te compartimos tu cotización dental:",
         `Fecha: ${formatWhatsappDate(new Date(cotizacion.fecha))}`,
         `Estado: ${cotizacion.estado}`,
-        `Total: ${formatWhatsappMoney(Number(cotizacion.total))}`,
+        `Total: ${formatMoneyAmount(Number(cotizacion.total), currency)}`,
         serviciosResumen.length ? "Servicios:" : null,
         ...serviciosResumen,
         cotizacion.observacion ? `Observación: ${cotizacion.observacion}` : null,

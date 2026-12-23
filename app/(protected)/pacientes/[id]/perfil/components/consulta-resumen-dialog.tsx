@@ -4,6 +4,7 @@ import Link from "next/link";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { Eye, Pencil, Stethoscope } from "lucide-react";
+import { Money } from "@/components/tenant-currency";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,9 +26,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { ConsultaResumen } from "@/app/(protected)/pacientes/actions";
-
-const formatMoney = (value: number) =>
-  `L. ${value.toLocaleString("es-HN", { minimumFractionDigits: 2 })}`;
 
 function TextSection({ label, value }: { label: string; value: string | null }) {
   return (
@@ -108,7 +106,7 @@ export function ConsultaResumenDialog({
                       <TableRow key={servicio.id}>
                         <TableCell>{servicio.nombre}</TableCell>
                         <TableCell className="text-right">{servicio.cantidad}</TableCell>
-                        <TableCell className="text-right">{formatMoney(servicio.precioAplicado)}</TableCell>
+                        <TableCell className="text-right"><Money value={servicio.precioAplicado} /></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -166,7 +164,7 @@ export function ConsultaResumenDialog({
             {consulta.descuento ? (
               <span className="text-muted-foreground">Descuento: {consulta.descuento}%</span>
             ) : null}
-            <span className="font-semibold">Total: {formatMoney(consulta.total)}</span>
+            <span className="font-semibold">Total: <Money value={consulta.total} /></span>
           </div>
         </div>
 

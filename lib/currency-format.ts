@@ -32,3 +32,9 @@ export function formatMoneyAmount(amount: number, currencyInfo: TenantCurrencyDi
   });
   return `${currencyInfo.symbol} ${formatted}`;
 }
+
+/** La letra de los PDF no tiene símbolos como ₡, ₲ o €: en ese caso se escribe el código de la moneda. */
+export function formatMoneyPdf(amount: number, currencyInfo: TenantCurrencyDisplay) {
+  const symbol = /^[\x20-\x7E]+$/.test(currencyInfo.symbol) ? currencyInfo.symbol : currencyInfo.currency;
+  return formatMoneyAmount(amount, { ...currencyInfo, symbol }).replace(/\s/g, " ");
+}

@@ -1,11 +1,12 @@
 import { getEquiposInstrumentos } from "../actions";
+import { getContabilidadCurrency } from "../currency";
 import { EquipoInstrumentoForm } from "./equipo-form";
 import { EquiposInstrumentosTable } from "./equipos-table";
 
 const dateInput = (d: Date) => d.toISOString().slice(0, 10);
 
 export default async function EquiposPage() {
-  const equipos = await getEquiposInstrumentos();
+  const [equipos, currency] = await Promise.all([getEquiposInstrumentos(), getContabilidadCurrency()]);
   const data = equipos.map((equipo) => ({
     id: equipo.id,
     nombre: equipo.nombre,
@@ -26,7 +27,7 @@ export default async function EquiposPage() {
       </div>
 
       <EquipoInstrumentoForm />
-      <EquiposInstrumentosTable data={data} />
+      <EquiposInstrumentosTable data={data} currency={currency} />
     </div>
   );
 }

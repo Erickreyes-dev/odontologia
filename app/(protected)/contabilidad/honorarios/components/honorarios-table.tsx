@@ -6,11 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 import { DataTable } from "../../components/data-table";
 import { updateHonorario, updateHonorarioEstado } from "../../actions";
 
 export type HonorarioRow = { id:string; fecha:string; fechaLiquidado:string; fechaPago:string; doctor:string; paciente:string; servicio:string; total:number; porcentaje:number; comision:number; estado:string; comentario:string };
-const f=(v:number)=>`L ${Number(v??0).toLocaleString("es-HN",{minimumFractionDigits:2})}`;
 
 function EstadoButton({ row }: { row: HonorarioRow }) {
   const [pending,startTransition]=useTransition();
@@ -103,7 +103,7 @@ function EditHonorarioButton({ row }: { row: HonorarioRow }) {
   );
 }
 
-export function HonorariosTable({ data }: { data: HonorarioRow[] }) {
+export function HonorariosTable({ data, currency }: { data: HonorarioRow[]; currency: TenantCurrencyDisplay }) {
   const columns:ColumnDef<HonorarioRow>[]=[
     {accessorKey:"fecha",header:"Fecha generado"},
     {accessorKey:"fechaLiquidado",header:"Fecha liquidado"},
@@ -111,9 +111,9 @@ export function HonorariosTable({ data }: { data: HonorarioRow[] }) {
     {accessorKey:"doctor",header:"Doctor"},
     {accessorKey:"paciente",header:"Paciente"},
     {accessorKey:"servicio",header:"Servicio"},
-    {accessorKey:"total",header:"Total",cell:({row})=>f(row.original.total)},
+    {accessorKey:"total",header:"Total",cell:({row})=>formatMoneyAmount(row.original.total,currency)},
     {accessorKey:"porcentaje",header:"%",cell:({row})=>`${row.original.porcentaje}%`},
-    {accessorKey:"comision",header:"Comisión",cell:({row})=>f(row.original.comision)},
+    {accessorKey:"comision",header:"Comisión",cell:({row})=>formatMoneyAmount(row.original.comision,currency)},
     {accessorKey:"estado",header:"Estado"},
     {accessorKey:"comentario",header:"Comentario"},
     {id:"actions",header:"Acciones",cell:({row})=><div className="flex flex-wrap gap-2"><EditHonorarioButton row={row.original}/><EstadoButton row={row.original}/></div> }

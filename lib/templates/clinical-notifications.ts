@@ -1,5 +1,6 @@
 import { formatInTimeZone } from "date-fns-tz";
 import { es } from "date-fns/locale";
+import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 
 const HONDURAS_TIMEZONE = "America/Tegucigalpa";
 
@@ -80,6 +81,7 @@ export function generateCotizacionEmailHtml(params: {
   medicoNombre: string;
   fecha: Date;
   total: number;
+  currency: TenantCurrencyDisplay;
   estado: string;
   servicios: string[];
 }) {
@@ -90,7 +92,7 @@ export function generateCotizacionEmailHtml(params: {
      <p>Hemos preparado su cotización con un enfoque clínico y financiero transparente.</p>
      <p><strong>Fecha:</strong> ${formatInTimeZone(params.fecha, HONDURAS_TIMEZONE, "dd/MM/yyyy", { locale: es })}<br/>
      <strong>Estado:</strong> ${params.estado}<br/>
-     <strong>Total estimado:</strong> L. ${params.total.toLocaleString("es-HN", { minimumFractionDigits: 2 })}</p>
+     <strong>Total estimado:</strong> ${formatMoneyAmount(params.total, params.currency)}</p>
      <p><strong>Servicios considerados:</strong></p>
      <ul>${params.servicios.map((s) => `<li>${s}</li>`).join("")}</ul>
      <p>Para continuar, puede responder este correo o comunicarse con recepción.</p>
@@ -134,6 +136,7 @@ export function generatePagoEmailHtml(params: {
   medicoNombre: string;
   fechaPago: Date;
   monto: number;
+  currency: TenantCurrencyDisplay;
   metodo: string;
   referencia?: string | null;
 }) {
@@ -144,7 +147,7 @@ export function generatePagoEmailHtml(params: {
      <p>Le confirmamos que su pago ha sido registrado exitosamente en la clínica.</p>
      <p><strong>Fecha:</strong> ${formatInTimeZone(params.fechaPago, HONDURAS_TIMEZONE, "dd/MM/yyyy hh:mm a", { locale: es })} (UTC-6)<br/>
      <strong>Método de pago:</strong> ${params.metodo}<br/>
-     <strong>Monto:</strong> L. ${params.monto.toLocaleString("es-HN", { minimumFractionDigits: 2 })}<br/>
+     <strong>Monto:</strong> ${formatMoneyAmount(params.monto, params.currency)}<br/>
      <strong>Referencia:</strong> ${params.referencia || "N/A"}</p>
      <p>Gracias por su confianza.</p>
      <p>Atentamente,<br/>Dr(a). ${params.medicoNombre}</p>`,

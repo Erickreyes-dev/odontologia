@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Calendar, Download, MoreHorizontal, RotateCcw } from "lucide-react";
+import { useWhatsappWeb } from "@/components/whatsapp-web";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -136,6 +137,7 @@ function ActionsCell({
   onEditFecha?: (pago: PagoWithRelations) => void;
 }) {
   const router = useRouter();
+  const { abrirWhatsapp, apiConectada } = useWhatsappWeb();
 
   const handleSendEmail = async () => {
     const result = await sendPagoEmail(pago.id);
@@ -177,7 +179,8 @@ function ActionsCell({
       <DropdownMenuContent align="end">
         <DropdownMenuLabel>Acciones</DropdownMenuLabel>
         <DropdownMenuItem onClick={handleSendEmail}>Enviar por email</DropdownMenuItem>
-        <DropdownMenuItem onClick={handleSendWhatsapp}>Enviar por WhatsApp</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => abrirWhatsapp("pago", pago.id)}>Enviar por WhatsApp</DropdownMenuItem>
+        {apiConectada && <DropdownMenuItem onClick={handleSendWhatsapp}>Enviar por WhatsApp automático</DropdownMenuItem>}
         {onEditFecha && (
           <DropdownMenuItem onClick={() => onEditFecha(pago)}>
             <Calendar className="mr-2 h-4 w-4" />

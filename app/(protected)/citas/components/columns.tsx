@@ -28,6 +28,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { useWhatsappWeb } from "@/components/whatsapp-web";
 import Link from "next/link";
 import { Cita } from "../schema";
 import { deleteCita, cambiarEstadoCita, sendCitaEmail, sendCitaWhatsapp } from "../actions";
@@ -161,6 +162,7 @@ function ActionsCell({ cita }: { cita: Cita }) {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const router = useRouter();
+  const { abrirWhatsapp, apiConectada } = useWhatsappWeb();
 
   const handleDelete = async () => {
     if (!cita.id) return;
@@ -255,7 +257,11 @@ function ActionsCell({ cita }: { cita: Cita }) {
         <DropdownMenuContent align="end">
           <DropdownMenuLabel>Acciones</DropdownMenuLabel>
           <DropdownMenuItem onClick={handleSendEmail}>Enviar por email</DropdownMenuItem>
-          <DropdownMenuItem onClick={handleSendWhatsapp}>Enviar por WhatsApp</DropdownMenuItem>
+          {cita.estado === "programada" && (
+            <DropdownMenuItem onClick={() => abrirWhatsapp("recordatorio_cita", cita.id)}>Recordatorio por WhatsApp</DropdownMenuItem>
+          )}
+          <DropdownMenuItem onClick={() => abrirWhatsapp("cita", cita.id)}>Enviar por WhatsApp</DropdownMenuItem>
+          {apiConectada && <DropdownMenuItem onClick={handleSendWhatsapp}>Enviar por WhatsApp automático</DropdownMenuItem>}
           <Link href={`/citas/${cita.id}/consulta`}>
             <DropdownMenuItem>
               <Stethoscope className="h-4 w-4 mr-2" />

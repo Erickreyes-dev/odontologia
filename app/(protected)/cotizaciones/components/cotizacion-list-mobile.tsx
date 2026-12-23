@@ -1,5 +1,7 @@
 "use client";
 
+import { Money } from "@/components/tenant-currency";
+import { WhatsappButton } from "@/components/whatsapp-web";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -106,14 +108,12 @@ export default function CotizacionListMobile({
                 {cotizacion.detalles?.length ?? 0} servicio(s)
               </p>
               <p className="text-sm font-semibold">
-                Total: L.{" "}
-                {cotizacion.total.toLocaleString("es-HN", {
-                  minimumFractionDigits: 2,
-                })}
+                Total: <Money value={cotizacion.total} />
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1 ml-4">
+            <WhatsappButton tipo="cotizacion" id={cotizacion.id} titulo="Enviar cotización por WhatsApp" />
             <Link href={`/cotizaciones/${cotizacion.id}/edit`}>
               <Button variant="ghost" size="icon" className="h-8 w-8">
                 <Pencil className="h-4 w-4" />

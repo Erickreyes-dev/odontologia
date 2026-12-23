@@ -3,12 +3,15 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { AppHelpGuide } from "@/components/tour/app-help-guide";
 import { InitialSetupGuard } from "@/components/initial-setup-guard";
 import { SubscriptionAccessGuard } from "@/components/subscription-access-guard";
+import { TenantCurrencyProvider } from "@/components/tenant-currency";
+import { WhatsappWebProvider } from "@/components/whatsapp-web";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AlertTriangle, BadgeCheck, Timer } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getQuickActionCatalogs } from "./quick-actions/actions";
 import { QuickActionsPopover } from "@/components/quick-actions-popover";
 import { prisma } from "@/lib/prisma";
+import { resolveTenantCurrency } from "@/lib/country-currency";
 import { resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { getServerTranslator } from "@/lib/i18n/settings";
 import { LanguageSwitcher } from "@/components/i18n/language-switcher";
@@ -86,7 +89,10 @@ export default async function Layout({ children }: { children: React.ReactNode }
         trialEndsAt: true,
         fechaExpiracion: true,
         proximoPago: true,
+        monedaCodigo: true,
+        paisCodigo: true,
         paquete: { select: { nombre: true } },
+        whatsappConnections: { where: { status: "connected" }, select: { id: true }, take: 1 },
       },
     })
     : null;
@@ -202,7 +208,9 @@ export default async function Layout({ children }: { children: React.ReactNode }
             messageTemplate={t("layout.subscriptionMessage", { status: "{status}" })}
             ctaLabel={t("layout.goBilling")}
           >
-            {children}
+            <TenantCurrencyProvider currency={resolveTenantCurrency(tenantPlan)}>
+              <WhatsappWebProvider apiConectada={Boolean(tenantPlan?.whatsappConnections.length)}>{children}</WhatsappWebProvider>
+            </TenantCurrencyProvider>
           </SubscriptionAccessGuard>
         </InitialSetupGuard>
       </main>

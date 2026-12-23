@@ -23,8 +23,11 @@ import { EmailService } from "@/lib/sendEmail";
 import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-mailer";
 import { generatePagoEmailHtml } from "@/lib/templates/clinical-notifications";
 import { getTenantEmailBranding } from "@/lib/tenant-branding";
-import { formatWhatsappDate, formatWhatsappMoney, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
+import { formatWhatsappDate, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 import { syncIngresoFromPago } from "@/lib/accounting/sync";
+import { getTenantContext } from "@/lib/tenant";
+import { formatMoneyAmount } from "@/lib/currency-format";
+import { getTenantCurrency } from "@/lib/tenant-currency";
 
 const CENTRAL_AMERICA_OFFSET_MS = 6 * 60 * 60 * 1000;
 
@@ -159,6 +162,8 @@ async function crearReciboPago(tx: Prisma.TransactionClient, payload: {
 }) {
   const session = await getSession();
   const numero = await generarNumeroRecibo(tx);
+  const { tenantId } = await getTenantContext();
+  const { currency } = await getTenantCurrency(tenantId, tx);
 
   await tx.recibo.create({
     data: await withTenantData({
@@ -167,7 +172,7 @@ async function crearReciboPago(tx: Prisma.TransactionClient, payload: {
       numero,
       fechaEmision: payload.fechaPago,
       tipoConcepto: payload.tipoConcepto,
-      moneda: "HNL",
+      moneda: currency,
       subtotal: payload.monto,
       descuento: 0,
       impuesto: 0,
@@ -1138,6 +1143,7 @@ export async function sendPagoEmail(
         medicoNombre: doctorName,
         fechaPago: pago.fechaPago,
         monto: Number(pago.monto),
+        currency: await getTenantCurrency(pago.tenantId),
         metodo: getMetodoPagoLabel(pago.metodo),
         referencia: pago.referencia,
         clinicLogoBase64,
@@ -1181,13 +1187,15 @@ export async function sendPagoWhatsapp(
       return { success: false, error: "El paciente no tiene teléfono registrado para WhatsApp." };
     }
 
+    const currency = await getTenantCurrency(pago.tenantId);
+
     return sendTenantWhatsappTextMessage({
       to: paciente.telefono,
       recipientName: `${paciente.nombre} ${paciente.apellido}`,
       body: [
         "Te confirmamos el registro de tu pago:",
         `Fecha: ${formatWhatsappDate(new Date(pago.fechaPago))}`,
-        `Monto: ${formatWhatsappMoney(Number(pago.monto))}`,
+        `Monto: ${formatMoneyAmount(Number(pago.monto), currency)}`,
         `Método: ${getMetodoPagoLabel(pago.metodo)}`,
         pago.referencia ? `Referencia: ${pago.referencia}` : null,
         pago.recibo?.numero ? `Recibo: ${pago.recibo.numero}` : null,

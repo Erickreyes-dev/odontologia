@@ -2,6 +2,7 @@
 
 import { ColumnDef } from "@tanstack/react-table";
 import { Producto } from "../schema";
+import { Money } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { MoreHorizontal, CheckCircleIcon, XCircleIcon } from "lucide-react";
@@ -38,7 +39,7 @@ export const columns: ColumnDef<Producto>[] = [
     header: "Precio venta",
     cell: ({ row }) =>
       row.original.tipo === "VENTA"
-        ? `L ${Number(row.original.precioVenta ?? 0).toFixed(2)}`
+        ? <Money value={Number(row.original.precioVenta ?? 0)} />
         : "—",
   },
   {

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
+import { Money } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -17,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
+import { useWhatsappWeb } from "@/components/whatsapp-web";
 import Link from "next/link";
 import { Cotizacion } from "../schema";
 import { sendCotizacionEmail, sendCotizacionWhatsapp } from "../actions";
@@ -121,7 +123,7 @@ export const columns: ColumnDef<Cotizacion>[] = [
       const total = row.original.total;
       return (
         <div className="text-right font-medium">
-          L. {total.toLocaleString("es-HN", { minimumFractionDigits: 2 })}
+          <Money value={total} />
         </div>
       );
     },
@@ -146,6 +148,7 @@ export const columns: ColumnDef<Cotizacion>[] = [
 
 function ActionsCell({ cotizacion }: { cotizacion: Cotizacion }) {
   const router = useRouter();
+  const { abrirWhatsapp, apiConectada } = useWhatsappWeb();
 
   const handleSendEmail = async () => {
     if (!cotizacion.id) return;
@@ -191,7 +194,8 @@ function ActionsCell({ cotizacion }: { cotizacion: Cotizacion }) {
       <DropdownMenuContent align="end">
         <DropdownMenuLabel>Acciones</DropdownMenuLabel>
         <DropdownMenuItem onClick={handleSendEmail}>Enviar por email</DropdownMenuItem>
-        <DropdownMenuItem onClick={handleSendWhatsapp}>Enviar por WhatsApp</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => abrirWhatsapp("cotizacion", cotizacion.id)}>Enviar por WhatsApp</DropdownMenuItem>
+        {apiConectada && <DropdownMenuItem onClick={handleSendWhatsapp}>Enviar por WhatsApp automático</DropdownMenuItem>}
         <Link href={`/cotizaciones/${cotizacion.id}/edit`}>
           <DropdownMenuItem>Editar</DropdownMenuItem>
         </Link>

@@ -6,29 +6,7 @@ import { resolveTenantCurrency } from "@/lib/country-currency";
 import { crearLibro, diaDe, type Columna, type FormatoLibro, type Hoja, type Resumen } from "@/lib/excel/libro";
 import type { UsuarioSesion } from "@/lib/session";
 import { resolveSubscriptionStatus } from "@/lib/subscription-status";
-
-const ZONA_POR_PAIS: Record<string, string> = {
-  AR: "America/Argentina/Buenos_Aires",
-  BO: "America/La_Paz",
-  BR: "America/Sao_Paulo",
-  CL: "America/Santiago",
-  CO: "America/Bogota",
-  CR: "America/Costa_Rica",
-  DO: "America/Santo_Domingo",
-  EC: "America/Guayaquil",
-  ES: "Europe/Madrid",
-  GT: "America/Guatemala",
-  HN: "America/Tegucigalpa",
-  MX: "America/Mexico_City",
-  NI: "America/Managua",
-  PA: "America/Panama",
-  PE: "America/Lima",
-  PY: "America/Asuncion",
-  SV: "America/El_Salvador",
-  US: "America/New_York",
-  UY: "America/Montevideo",
-  VE: "America/Caracas",
-};
+import { zonaHorariaDePais } from "@/lib/zona-horaria";
 
 export type Exportacion = {
   tenantId: string;
@@ -95,7 +73,7 @@ async function prepararExportacion(session: UsuarioSesion): Promise<Exportacion>
     tenantId: session.TenantId,
     clinica: tenant.nombre,
     moneda,
-    formato: { simboloMoneda, zonaHoraria: ZONA_POR_PAIS[tenant.paisCodigo.toUpperCase()] ?? ZONA_POR_PAIS.HN },
+    formato: { simboloMoneda, zonaHoraria: zonaHorariaDePais(tenant.paisCodigo) },
     ahora: new Date(),
     impuesto: {
       activo: tenant.estadoResultadosImpuestoActivo,

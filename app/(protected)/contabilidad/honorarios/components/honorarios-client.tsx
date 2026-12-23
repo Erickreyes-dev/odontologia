@@ -8,13 +8,12 @@ import { CalendarIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { HonorariosTable, type HonorarioRow } from "./honorarios-table";
 
 type DateField = "fecha" | "fechaLiquidado" | "fechaPago";
-
-const f = (v: number) => `L ${Number(v ?? 0).toLocaleString("es-HN", { minimumFractionDigits: 2 })}`;
 
 const dateFieldLabels: Record<DateField, string> = {
   fecha: "Fecha generado",
@@ -28,7 +27,7 @@ function parseDate(value: string) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function HonorariosClient({ data }: { data: HonorarioRow[] }) {
+export function HonorariosClient({ data, currency }: { data: HonorarioRow[]; currency: TenantCurrencyDisplay }) {
   const [range, setRange] = useState<DateRange | undefined>(() => ({
     from: startOfDay(startOfMonth(new Date())),
     to: endOfDay(new Date()),
@@ -57,9 +56,9 @@ export function HonorariosClient({ data }: { data: HonorarioRow[] }) {
   const totalLiquidado = filteredData.filter((h) => h.estado === "LIQUIDADO").reduce((acc, h) => acc + h.comision, 0);
   const totalPendiente = filteredData.filter((h) => h.estado !== "LIQUIDADO").reduce((acc, h) => acc + h.comision, 0);
   const cards = [
-    { label: "Ingresos", value: f(totalIngresos) },
-    { label: "Liquidados", value: f(totalLiquidado) },
-    { label: "Pendientes", value: f(totalPendiente) },
+    { label: "Ingresos", value: formatMoneyAmount(totalIngresos, currency) },
+    { label: "Liquidados", value: formatMoneyAmount(totalLiquidado, currency) },
+    { label: "Pendientes", value: formatMoneyAmount(totalPendiente, currency) },
   ];
 
   return (
@@ -95,7 +94,7 @@ export function HonorariosClient({ data }: { data: HonorarioRow[] }) {
       <div className="grid gap-3 md:grid-cols-3">
         {cards.map((card) => <div key={card.label} className="rounded-lg border p-4"><p className="text-sm text-muted-foreground">{card.label}</p><p className="text-2xl font-semibold">{card.value}</p></div>)}
       </div>
-      <HonorariosTable data={filteredData} />
+      <HonorariosTable data={filteredData} currency={currency} />
     </>
   );
 }
