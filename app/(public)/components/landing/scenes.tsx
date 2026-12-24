@@ -139,9 +139,9 @@ function FrontDeskScene({ lang }: { lang: Lang }) {
   );
 }
 
-/** Las etapas del plan se van completando. */
-function DentistScene({ lang }: { lang: Lang }) {
-  const text = landingContent[lang];
+/** Los pasos de la consulta se van completando. */
+function CareScene({ lang }: { lang: Lang }) {
+  const text = landingContent[lang].scenes.care;
   const root = useScene<HTMLDivElement>((timeline, select) => {
     timeline.from(select("[data-stage]"), { x: 60, opacity: 0, duration: 0.5, stagger: 0.09, ease: "power3.out" });
     select("[data-tick]").forEach((tick, index) => {
@@ -153,7 +153,7 @@ function DentistScene({ lang }: { lang: Lang }) {
 
   return (
     <div ref={root} aria-hidden className={`${sceneBox} flex flex-col justify-center gap-2.5 bg-[#062a38] text-white`}>
-      {text.story.plan.rows.map((row) => (
+      {text.map((row) => (
         <div key={row} data-stage className="flex items-center gap-3 rounded-lg bg-white/10 p-3">
           <span className="grid size-6 shrink-0 place-items-center overflow-hidden rounded-md border-2 border-cyan-300">
             <span data-tick className="grid size-full place-items-center bg-cyan-300 text-[#062a38]">
@@ -263,7 +263,7 @@ function ManagementScene({ lang }: { lang: Lang }) {
   );
 }
 
-const ROLE_SCENES = [FrontDeskScene, DentistScene, AdminScene, ManagementScene];
+const ROLE_SCENES = [FrontDeskScene, CareScene, AdminScene, ManagementScene];
 
 /** Escena de cada rol, en el mismo orden que `modules.groups` de content.ts. */
 export function RoleScene({ index, lang }: { index: number; lang: Lang }) {

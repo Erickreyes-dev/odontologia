@@ -16,8 +16,17 @@ const STAGES = [1200, 800, 6000];
 const QUOTED = 8000;
 const DOWN = 2000;
 const INSTALLMENT = 2000;
-const PAID = [0, 0, DOWN, DOWN + INSTALLMENT];
 const AMOUNTS = [0, QUOTED, QUOTED - DOWN, QUOTED - DOWN - INSTALLMENT];
+
+export type Specialty = "general" | "dental";
+
+/** Lo que se debe y lo que se ha pagado en cada paso del recorrido. */
+const MONEY: Record<Specialty, { total: number; paid: number[]; amounts: number[] }> = {
+  general: { total: 1500, paid: [0, 0, 1000, 1500], amounts: [0, 1500, 500, 0] },
+  dental: { total: QUOTED, paid: [0, 0, DOWN, DOWN + INSTALLMENT], amounts: AMOUNTS },
+};
+
+const storyText = (lang: Lang, specialty: Specialty) => (specialty === "dental" ? landingContent[lang].story : landingContent[lang].general);
 
 function Row({ label, value, strong = false }: { label: ReactNode; value: ReactNode; strong?: boolean }) {
   return (
@@ -28,7 +37,24 @@ function Row({ label, value, strong = false }: { label: ReactNode; value: ReactN
   );
 }
 
-function Document({ index, lang }: { index: number; lang: Lang }) {
+function Document({ index, lang, specialty }: { index: number; lang: Lang; specialty: Specialty }) {
+  if (specialty === "dental") return <DentalDocument index={index} lang={lang} />;
+  const { heading, rows } = landingContent[lang].general.docs[index];
+
+  return (
+    <>
+      {/* En pantallas anchas el sello de pagado cae sobre el último papel: se le deja lugar. */}
+      <h4 className={`mb-2 text-lg font-semibold ${index === 3 ? "lg:mb-9" : ""}`}>{heading}</h4>
+      <div className="divide-y divide-slate-200">
+        {rows.map(([label, value], position) => (
+          <Row key={label} strong={position === rows.length - 1} label={label} value={typeof value === "number" ? lempiras(value) : value} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+function DentalDocument({ index, lang }: { index: number; lang: Lang }) {
   const text = landingContent[lang].story;
 
   if (index === 0) {
@@ -110,8 +136,9 @@ function Document({ index, lang }: { index: number; lang: Lang }) {
   );
 }
 
-function Balance({ stage, lang, large = false }: { stage: number; lang: Lang; large?: boolean }) {
-  const text = landingContent[lang].story;
+function Balance({ stage, lang, specialty, large = false }: { stage: number; lang: Lang; specialty: Specialty; large?: boolean }) {
+  const text = storyText(lang, specialty);
+  const { total, paid, amounts } = MONEY[specialty];
 
   return (
     <>
@@ -126,14 +153,14 @@ function Balance({ stage, lang, large = false }: { stage: number; lang: Lang; la
         <div className="shrink-0 text-right">
           <p className="text-sm text-[#9fc3d0]">{text.amounts[stage]}</p>
           <p className={`font-[family-name:var(--font-landing)] font-semibold leading-none tracking-tight ${large ? "text-6xl xl:text-7xl" : "text-2xl"}`}>
-            <Count value={AMOUNTS[stage]} />
+            <Count value={amounts[stage]} />
           </p>
         </div>
       </div>
       <div aria-hidden className={`mt-4 overflow-hidden rounded-full bg-white/15 ${large ? "h-2.5" : "h-1.5"}`}>
         <div
           className="h-full origin-left bg-cyan-300 transition-transform duration-1000 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-          style={{ transform: `scaleX(${PAID[stage] / QUOTED})` }}
+          style={{ transform: `scaleX(${paid[stage] / total})` }}
         />
       </div>
     </>
@@ -146,8 +173,8 @@ const pile = (offset: number) =>
     ? "translateY(145%) rotate(9deg)"
     : `translateY(${offset * -26}px) rotate(${[0, -2.2, 1.8, -3][offset]}deg) scale(${1 - offset * 0.035})`;
 
-export function PatientStory({ lang }: { lang: Lang }) {
-  const text = landingContent[lang].story;
+export function PatientStory({ lang, specialty }: { lang: Lang; specialty: Specialty }) {
+  const text = storyText(lang, specialty);
   const root = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState(0);
 
@@ -191,7 +218,7 @@ export function PatientStory({ lang }: { lang: Lang }) {
   return (
     <div ref={root} className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-20">
       <div className="sticky top-[4.5rem] z-10 rounded-2xl bg-[#062a38] p-4 text-white sm:p-6 lg:hidden">
-        <Balance stage={stage} lang={lang} />
+        <Balance stage={stage} lang={lang} specialty={specialty} />
       </div>
 
       <ol data-steps className="relative ml-1.5">
@@ -208,7 +235,7 @@ export function PatientStory({ lang }: { lang: Lang }) {
               data-doc
               className="mt-6 max-w-lg rounded-xl bg-white p-5 text-[15px] text-slate-900 shadow-[0_18px_40px_-20px_rgba(6,42,56,0.6)] ring-1 ring-slate-200 lg:hidden"
             >
-              <Document index={index} lang={lang} />
+              <Document index={index} lang={lang} specialty={specialty} />
             </div>
           </li>
         ))}
@@ -216,7 +243,7 @@ export function PatientStory({ lang }: { lang: Lang }) {
 
       <div className="hidden lg:block">
         <div className="sticky top-[5.5rem] flex h-[min(38rem,calc(100vh-7rem))] flex-col overflow-hidden rounded-3xl bg-[#062a38] p-9 text-white">
-          <Balance stage={stage} lang={lang} large />
+          <Balance stage={stage} lang={lang} specialty={specialty} large />
           <div className="relative mt-24 flex-1">
             {text.steps.map((step, index) => (
               <div
@@ -225,7 +252,7 @@ export function PatientStory({ lang }: { lang: Lang }) {
                 className="absolute inset-x-4 top-0 min-h-[17rem] rounded-xl bg-white p-6 text-base text-slate-900 shadow-[0_24px_50px_-18px_rgba(0,0,0,0.65)] transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)] motion-reduce:transition-none"
                 style={{ transform: pile(stage - index), zIndex: index }}
               >
-                <Document index={index} lang={lang} />
+                <Document index={index} lang={lang} specialty={specialty} />
                 {index === 3 && stage === 3 ? (
                   <p
                     aria-hidden

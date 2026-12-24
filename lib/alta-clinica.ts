@@ -11,6 +11,8 @@ import { slugDeClinica } from "@/lib/slug-clinica";
 /** Lo que la persona escribe al registrar su clínica, venga por Google o por correo. */
 export const esquemaDatosClinica = z.object({
   consultorioNombre: z.string().trim().min(3, "Escribe el nombre de tu clínica").max(120, "El nombre es demasiado largo"),
+  /** Suma el odontograma a la consulta general. Un enlace pedido antes de que se preguntara no lo trae. */
+  odontologia: z.boolean({ message: "Elige qué atienden" }).default(true),
   teamSize: z.enum(["1", "2", "3-5", ">5"]),
   paisCodigo: z.string().refine((codigo) => Object.hasOwn(COUNTRY_CURRENCY_MAP, codigo), "Elige un país de la lista"),
   packageId: z.string().min(1, "Elige un plan").max(36),
@@ -86,6 +88,7 @@ export async function crearClinicaDePrueba({ datos, paquete, contacto, contrasen
             contactoNombre: contacto.nombre.slice(0, 120),
             contactoCorreo: contacto.correo,
             authProvider: proveedor,
+            odontologia: datos.odontologia,
             teamSize: datos.teamSize,
             paisCodigo: datos.paisCodigo,
             monedaCodigo: moneda.currency,

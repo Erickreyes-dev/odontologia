@@ -154,6 +154,7 @@ function avisarAlSitio(clinica: string, slug: string, nombre: string, correo: st
         contactoNombre: nombre,
         contactoCorreo: correo,
         planNombre: plan,
+        especialidad: datos.odontologia ? "Odontología" : "Consulta general",
         teamSize: datos.teamSize,
         paisCodigo: datos.paisCodigo,
       }),

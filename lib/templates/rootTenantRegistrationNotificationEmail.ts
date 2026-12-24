@@ -6,6 +6,7 @@ export function generateRootTenantRegistrationNotificationHtml(params: {
   contactoNombre: string;
   contactoCorreo: string;
   planNombre: string;
+  especialidad: string;
   teamSize: string;
   paisCodigo: string;
 }) {
@@ -19,6 +20,7 @@ export function generateRootTenantRegistrationNotificationHtml(params: {
         <li><strong>Contacto:</strong> ${escaparHtml(params.contactoNombre)}</li>
         <li><strong>Correo:</strong> ${escaparHtml(params.contactoCorreo)}</li>
         <li><strong>Plan:</strong> ${escaparHtml(params.planNombre)}</li>
+        <li><strong>Especialidad:</strong> ${escaparHtml(params.especialidad)}</li>
         <li><strong>Tamaño del equipo:</strong> ${escaparHtml(params.teamSize)}</li>
         <li><strong>País:</strong> ${escaparHtml(params.paisCodigo)}</li>
       </ul>

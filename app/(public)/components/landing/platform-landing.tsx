@@ -1,37 +1,20 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { landingContent, type Lang } from "./content";
 import { landingFont } from "./font";
+import { Heading, h2 } from "./heading";
 import { HeroDay } from "./hero-day";
 import styles from "./landing.module.css";
 import { LanguageSwitch } from "./language-switch";
 import { LandingMotion } from "./motion";
-import { PatientStory } from "./patient-story";
 import { Pricing, type LandingPackage } from "./pricing";
 import { ClosingAgenda, MoneyScene, RoleScene, SiteScene } from "./scenes";
+import { SpecialtyStory } from "./specialty-story";
 import { Words } from "./words";
 
 const focusRing = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-600";
 const primary = `inline-flex items-center justify-center whitespace-nowrap rounded-lg bg-cyan-700 font-medium text-white transition-colors hover:bg-cyan-800 dark:bg-cyan-400 dark:text-slate-950 dark:hover:bg-cyan-300 ${focusRing}`;
 const container = "mx-auto w-full max-w-[1240px] px-4 sm:px-8";
-const h2 = "text-balance font-[family-name:var(--font-landing)] text-[clamp(2.1rem,5vw,4.4rem)] font-semibold leading-[1.04] tracking-[-0.03em]";
-
-function Heading({ title, soft, children }: { title: string; soft?: string; children?: ReactNode }) {
-  return (
-    <div className="mb-10 max-w-4xl sm:mb-16">
-      <h2 data-words className={h2}>
-        <Words text={title} />
-        {soft ? (
-          <span className="text-muted-foreground lg:block">
-            <Words text={soft} />
-          </span>
-        ) : null}
-      </h2>
-      {children}
-    </div>
-  );
-}
 
 export function PlatformLanding({ lang, packages }: { lang: Lang; packages: LandingPackage[] }) {
   const text = landingContent[lang];
@@ -123,8 +106,7 @@ export function PlatformLanding({ lang, packages }: { lang: Lang; packages: Land
 
         <section id="como-funciona" className="scroll-mt-16 py-16 sm:py-24">
           <div className={container}>
-            <Heading title={text.story.title} soft={text.story.titleSoft} />
-            <PatientStory lang={lang} />
+            <SpecialtyStory lang={lang} />
           </div>
         </section>
 

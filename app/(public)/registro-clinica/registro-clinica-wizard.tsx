@@ -46,6 +46,9 @@ type Props = {
   conTransferencia: boolean;
 };
 
+/** La especialidad no se supone: queda sin elegir hasta que la persona la marca. */
+type Respuestas = Omit<DatosClinica, "odontologia"> & { odontologia?: boolean };
+
 type Listo = { url: string; correo: string | null; existia: boolean };
 
 const EQUIPOS = ["1", "2", "3-5", ">5"] as const;
@@ -78,7 +81,7 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
   const textos = textosAcceso[lang];
   const plan0 = planes.find((plan) => plan.id === planPedido) ?? planes[0];
 
-  const [datos, setDatos] = useState<DatosClinica>(
+  const [datos, setDatos] = useState<Respuestas>(
     enlace?.datos ?? { consultorioNombre: "", teamSize: "1", paisCodigo: "HN", packageId: plan0?.id ?? "", periodoPlan: "mensual" },
   );
   const [planElegido, setPlanElegido] = useState(Boolean(planPedido || enlace?.datos));
@@ -87,6 +90,7 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
   const [error, setError] = useState<string | null>(errorDelEnlace);
   const [aviso, setAviso] = useState(pago === "cancelado" ? t.pagoCancelado : null);
   const [faltaNombre, setFaltaNombre] = useState(false);
+  const [faltaEspecialidad, setFaltaEspecialidad] = useState(false);
   const [listo, setListo] = useState<Listo | null>(null);
   const [pendiente, startTransition] = useTransition();
   const titulo = useRef<HTMLHeadingElement>(null);
@@ -101,7 +105,7 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
   const ordenConTarjeta = Boolean(pago && pago !== "cancelado" && pago.conTarjeta);
   const correoGoogle = credencial ? correoDeGoogle(credencial) : null;
   const direccion = `${slugDeClinica(datos.consultorioNombre || t.resumen.sinNombre)}.${dominio}`;
-  const cambiar = (parte: Partial<DatosClinica>) => setDatos((actual) => ({ ...actual, ...parte }));
+  const cambiar = (parte: Partial<Respuestas>) => setDatos((actual) => ({ ...actual, ...parte }));
 
   // Lo elegido se conserva al recargar o al volver de pagar, solo en esta pestaña.
   useEffect(() => {
@@ -109,12 +113,13 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
     if (guardada && correoDeGoogle(guardada)) setCredencial(guardada);
     if (enlace?.datos) return;
     try {
-      const borrador = JSON.parse(window.sessionStorage.getItem(BORRADOR) ?? "null") as { datos: DatosClinica; paso: number } | null;
+      const borrador = JSON.parse(window.sessionStorage.getItem(BORRADOR) ?? "null") as { datos: Respuestas; paso: number } | null;
       if (!borrador) return;
       const vigente = planes.some((item) => item.id === borrador.datos.packageId);
       setDatos((actual) => ({ ...actual, ...borrador.datos, packageId: planPedido || !vigente ? actual.packageId : borrador.datos.packageId }));
       setPlanElegido(true);
-      if (!planPedido) setPaso(borrador.paso);
+      // Un borrador guardado antes de que se preguntara la especialidad vuelve al primer paso.
+      if (!planPedido) setPaso(borrador.datos.odontologia === undefined ? 1 : borrador.paso);
     } catch {
       window.sessionStorage.removeItem(BORRADOR);
     }
@@ -208,7 +213,7 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
         setCredencial(null);
         return "Tu sesión de Google venció. Vuelve a elegir tu cuenta.";
       }
-      const resultado = await registerTenantWithGoogle({ ...datos, packageId: plan.id, credential: credencial, conTarjeta: tarjeta, transferencia });
+      const resultado = await registerTenantWithGoogle({ ...datos, odontologia: datos.odontologia ?? true, packageId: plan.id, credential: credencial, conTarjeta: tarjeta, transferencia });
       if (!resultado.success) return resultado.error;
       if ("enRevision" in resultado) {
         window.sessionStorage.removeItem(BORRADOR);
@@ -312,7 +317,11 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
 
   const enviarClinica = (evento: FormEvent) => {
     evento.preventDefault();
-    if (datos.consultorioNombre.trim().length < 3) return setFaltaNombre(true);
+    const sinNombre = datos.consultorioNombre.trim().length < 3;
+    const sinEspecialidad = datos.odontologia === undefined;
+    setFaltaNombre(sinNombre);
+    setFaltaEspecialidad(sinEspecialidad);
+    if (sinNombre || sinEspecialidad) return;
     if (!planElegido) {
       const [, personas] = PERSONAS[datos.teamSize];
       cambiar({ packageId: (planes.find((item) => item.maxUsuarios >= personas) ?? planes[planes.length - 1]).id });
@@ -373,6 +382,30 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
               maxLength={120}
               autoComplete="organization"
             />
+            <fieldset aria-describedby={faltaEspecialidad ? "especialidad-falta" : undefined}>
+              <legend className="mb-1.5 text-sm font-medium">{t.clinica.especialidad}</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(["general", "odontologia"] as const).map((clave) => (
+                  <label key={clave} className={cn(opcion, "block px-4 py-3")}>
+                    <input
+                      type="radio"
+                      name="especialidad"
+                      className="sr-only"
+                      checked={datos.odontologia === (clave === "odontologia")}
+                      onChange={() => {
+                        setFaltaEspecialidad(false);
+                        cambiar({ odontologia: clave === "odontologia" });
+                      }}
+                    />
+                    <span className="block font-medium">{t.clinica.especialidades[clave][0]}</span>
+                    <span className="block text-sm text-muted-foreground">{t.clinica.especialidades[clave][1]}</span>
+                  </label>
+                ))}
+              </div>
+              {faltaEspecialidad ? (
+                <p id="especialidad-falta" role="alert" className="mt-1.5 text-sm font-medium text-red-700 dark:text-red-400">{t.clinica.faltaEspecialidad}</p>
+              ) : null}
+            </fieldset>
             <div className="space-y-1.5">
               <label htmlFor="pais" className="block text-sm font-medium">
                 {t.clinica.pais}
@@ -483,7 +516,7 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
           titulo={cabecera}
           alerta={alerta}
           plan={plan}
-          datos={{ ...datos, packageId: plan.id }}
+          datos={{ ...datos, odontologia: datos.odontologia ?? true, packageId: plan.id }}
           enlace={enlace}
           correoGoogle={correoGoogle}
           pendiente={pendiente}

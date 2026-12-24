@@ -65,8 +65,14 @@ const es = {
     clinica: {
       titulo: "¿Cómo se llama tu clínica?",
       nombre: "Nombre de la clínica",
-      ejemplo: "Clínica Dental Sonrisa",
+      ejemplo: "Clínica San Rafael",
       falta: "Escribe el nombre de tu clínica",
+      especialidad: "¿Qué atienden?",
+      especialidades: {
+        general: ["Consulta general", "Expediente, recetas, exámenes y referencias."],
+        odontologia: ["Odontología", "Lo de consulta general, más el odontograma."],
+      },
+      faltaEspecialidad: "Elige qué atienden",
       pais: "País",
       paisAyuda: "Define la moneda de tus cobros y la hora de tu agenda.",
       equipo: "¿Cuántas personas la van a usar?",
@@ -208,8 +214,14 @@ const en: TextosAcceso = {
     clinica: {
       titulo: "What is your clinic called?",
       nombre: "Clinic name",
-      ejemplo: "Bright Smile Dental",
+      ejemplo: "San Rafael Clinic",
       falta: "Enter your clinic's name",
+      especialidad: "What kind of care do you provide?",
+      especialidades: {
+        general: ["General practice", "Records, prescriptions, exams and referrals."],
+        odontologia: ["Dentistry", "Everything in general practice, plus the tooth chart."],
+      },
+      faltaEspecialidad: "Choose the kind of care you provide",
       pais: "Country",
       paisAyuda: "Sets the currency of your charges and the time of your schedule.",
       equipo: "How many people will use it?",

@@ -29,7 +29,7 @@ const contentByLang: Record<"es" | "en", PolicyContent> = {
       {
         titulo: "2. Objeto del servicio",
         contenido:
-          "El sistema ofrece herramientas de gestión clínica y administrativa para consultorios y clínicas odontológicas, incluyendo agenda, pacientes, historiales, pagos, inventario y funcionalidades relacionadas.",
+          "El sistema ofrece herramientas de gestión clínica y administrativa para consultorios médicos y clínicas odontológicas, incluyendo agenda, pacientes, historiales, pagos, inventario y funcionalidades relacionadas.",
       },
       {
         titulo: "3. Registro y cuentas",
@@ -161,7 +161,7 @@ const contentByLang: Record<"es" | "en", PolicyContent> = {
       {
         titulo: "2. Service purpose",
         contenido:
-          "The system provides clinical and administrative management tools for dental practices and clinics, including scheduling, patients, records, billing, inventory, and related functionality.",
+          "The system provides clinical and administrative management tools for medical practices and dental clinics, including scheduling, patients, records, billing, inventory, and related functionality.",
       },
       {
         titulo: "3. Registration and accounts",

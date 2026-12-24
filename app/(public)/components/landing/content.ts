@@ -1,11 +1,14 @@
 export type Lang = "es" | "en";
 
+/** Papel del recorrido: cada fila es un nombre y un texto, o un monto de ejemplo. La última va resaltada. */
+type Papel = { heading: string; rows: [string, string | number][] };
+
 const es = {
   nav: { how: "Cómo funciona", modules: "Módulos", pricing: "Precios", faq: "Preguntas", login: "Entrar", cta: "Crear mi clínica" },
   hero: {
     title: "De la cita al recibo.",
     titleSoft: "Todo en un solo sistema.",
-    body: "MediSoftCore reúne agenda, expediente, planes de tratamiento, cobros y contabilidad para clínicas dentales.",
+    body: "MediSoftCore reúne agenda, expediente, recetas, cobros y contabilidad para consultorios médicos y clínicas dentales.",
     secondary: "Ver precios",
     trial: (days: number) => `Prueba gratis de ${days} días.`,
     day: {
@@ -26,15 +29,52 @@ const es = {
       replay: "Repetir el día",
       status: { done: "Atendida", scheduled: "Programada", cancelled: "Cancelada" },
       items: [
-        { patient: "Carlos Mejía", reason: "Limpieza dental", dentist: "Dra. Paz", room: "Consultorio 1", note: "Próximo control en seis meses" },
+        { patient: "Carlos Mejía", reason: "Consulta general", dentist: "Dra. Paz", room: "Consultorio 1", note: "Próximo control en un mes" },
         { patient: "Ana Banegas", reason: "Conducto, pieza 36", dentist: "Dr. Molina", room: "Consultorio 2", note: "Etapa 1 de 2 del plan" },
-        { patient: "José Rivera", reason: "Control de ortodoncia", dentist: "Dra. Fuentes", room: "Consultorio 1", note: "Cambio de arco" },
-        { patient: "Lucía Ordóñez", reason: "Blanqueamiento", dentist: "Dra. Paz", room: "Consultorio 1", note: "" },
-        { patient: "Mariana López", reason: "Primera valoración", dentist: "Dr. Molina", room: "Consultorio 2", note: "Caries en la pieza 16" },
+        { patient: "José Rivera", reason: "Consulta pediátrica", dentist: "Dra. Fuentes", room: "Consultorio 1", note: "Vacunas al día" },
+        { patient: "Lucía Ordóñez", reason: "Limpieza dental", dentist: "Dra. Paz", room: "Consultorio 1", note: "" },
+        { patient: "Mariana López", reason: "Primera consulta", dentist: "Dra. Paz", room: "Consultorio 1", note: "Presión arterial alta" },
       ],
     },
   },
   sample: "Datos de ejemplo",
+  tabs: { label: "Ver el recorrido de", general: "Consulta general", dental: "Odontología" },
+  general: {
+    title: "Una presión alta,",
+    titleSoft: "seguida hasta el próximo control.",
+    patient: "Mariana López",
+    amounts: ["Sin cobros", "Por cobrar", "Saldo", "Saldo"],
+    paid: "Pagado",
+    states: ["Presión arterial 150/95", "Tratamiento indicado", "Abono recibido", "Con control programado"],
+    steps: [
+      {
+        date: "12 ene",
+        title: "La consulta queda en el expediente",
+        body: "Anotas el motivo, los signos vitales, el examen físico y el diagnóstico, con su código CIE-10 si lo usas.",
+      },
+      {
+        date: "12 ene",
+        title: "La receta sale lista para firmar",
+        body: "Escribes el medicamento, la dosis y los días, con las alergias del paciente a la vista. Sale en PDF, igual que las órdenes de exámenes y las referencias.",
+      },
+      {
+        date: "12 ene",
+        title: "Cobras completo o por abonos",
+        body: "Lo que hiciste en la consulta pasa a la cuenta con el precio de tu catálogo. Lo que falta queda pendiente en Cobros.",
+      },
+      {
+        date: "19 ene",
+        title: "Sabes a quién le toca volver",
+        body: "Ves qué exámenes faltan y qué pacientes deben regresar. Les escribes por WhatsApp o les agendas la cita desde la lista.",
+      },
+    ],
+    docs: [
+      { heading: "Consulta", rows: [["Presión arterial", "150/95"], ["Alergias", "Penicilina"], ["Diagnóstico", "I10, hipertensión arterial"]] },
+      { heading: "Receta", rows: [["Medicamento", "Losartán 50 mg"], ["Cómo se toma", "1 tableta cada 24 horas"], ["Durante", "30 días"]] },
+      { heading: "Cuenta de la consulta", rows: [["Consulta general", 600], ["Electrocardiograma", 900], ["Abono en efectivo", -1000], ["Saldo", 500]] },
+      { heading: "Seguimiento", rows: [["Examen de creatinina", "Resultado recibido"], ["Pago por transferencia", -500], ["Saldo", 0], ["Próximo control", "12 de febrero"]] },
+    ] as Papel[],
+  },
   story: {
     title: "Una caries en la pieza 16,",
     titleSoft: "seguida hasta el recibo.",
@@ -97,14 +137,15 @@ const es = {
     titleSoft: "Con usuarios, roles y permisos que tú defines.",
     groups: [
       { who: "Recepción", items: ["Agenda y calendario de citas", "Envío de la cita por correo", "Solicitudes de cita desde la web", "Pagos, abonos y recibos"] },
-      { who: "Odontología", items: ["Odontograma permanente y temporal", "Expediente, historial y archivos", "Planes por etapas y seguimientos", "Constancias médicas en PDF"] },
+      { who: "Consulta", items: ["Expediente, signos vitales y archivos", "Recetas, exámenes y referencias en PDF", "Vacunas y curvas de crecimiento", "Odontograma y planes por etapas"] },
       { who: "Administración", items: ["Servicios, promociones y cotizaciones", "Inventario de insumos", "Seguros y financiamientos", "Médicos, empleados y consultorios"] },
       { who: "Dirección", items: ["Estado de resultados e indicadores", "Honorarios por médico", "Reportes que se exportan a Excel", "Bitácora de cambios"] },
     ],
   },
   scenes: {
     frontDesk: { days: ["Mié", "Jue", "Vie"], patient: "Sofía Cruz", request: "Solicitud web", sent: "Enviada por correo" },
-    admin: { items: ["Guantes", "Anestesia", "Resina"], low: "Bajo" },
+    care: ["Signos vitales y diagnóstico", "Receta en PDF", "Próximo control"],
+    admin: { items: ["Guantes", "Gasas", "Jeringas"], low: "Bajo" },
     management: { heading: "Honorarios médicos, enero", providers: ["Dra. Paz", "Dr. Molina", "Dra. Fuentes"] },
   },
   site: {
@@ -114,13 +155,13 @@ const es = {
     clinic: "Tu clínica",
     request: "Agendar cita",
     services: [
+      ["Consulta general", "30 min"],
       ["Limpieza dental", "45 min"],
-      ["Blanqueamiento", "60 min"],
       ["Ortodoncia", "Según evaluación"],
     ],
     hours: "Lunes a viernes, 8:00 a 17:00",
     received: "Solicitud recibida",
-    receivedDetail: "Limpieza dental, jueves 14 de enero",
+    receivedDetail: "Consulta general, jueves 14 de enero",
   },
   pricing: {
     title: "Paquetes según el tamaño de tu equipo.",
@@ -139,6 +180,10 @@ const es = {
     title: "Antes de empezar",
     items: [
       [
+        "¿Qué especialidades pueden usarlo?",
+        "Está hecho para consulta general y odontología. Todos tienen agenda, expediente, recetas, exámenes, referencias y cobros. Las clínicas dentales tienen además el odontograma. Eliges cuál es la tuya al registrarte.",
+      ],
+      [
         "¿Sirve para un consultorio pequeño?",
         "Sí. Los paquetes cambian según la cantidad de usuarios, así que puedes empezar con un equipo pequeño y pasar a otro paquete cuando crezcas.",
       ],
@@ -155,7 +200,7 @@ const es = {
     ],
   },
   close: { title: "Tu próxima consulta puede empezar aquí.", first: "Tu primera cita" },
-  footer: { privacy: "Política de privacidad", login: "Entrar al sistema", tagline: "Software para clínicas dentales" },
+  footer: { privacy: "Política de privacidad", login: "Entrar al sistema", tagline: "Software para consultorios y clínicas" },
   skip: "Saltar al contenido",
 };
 
@@ -166,7 +211,7 @@ const en: LandingContent = {
   hero: {
     title: "From appointment to receipt.",
     titleSoft: "All in one system.",
-    body: "MediSoftCore brings scheduling, patient records, treatment plans, billing and accounting together for dental clinics.",
+    body: "MediSoftCore brings scheduling, patient records, prescriptions, billing and accounting together for medical practices and dental clinics.",
     secondary: "See pricing",
     trial: (days) => `Free ${days}-day trial.`,
     day: {
@@ -187,15 +232,52 @@ const en: LandingContent = {
       replay: "Replay the day",
       status: { done: "Seen", scheduled: "Scheduled", cancelled: "Cancelled" },
       items: [
-        { patient: "Carlos Mejía", reason: "Dental cleaning", dentist: "Dr. Paz", room: "Room 1", note: "Next check-up in six months" },
+        { patient: "Carlos Mejía", reason: "General visit", dentist: "Dr. Paz", room: "Room 1", note: "Next check-up in one month" },
         { patient: "Ana Banegas", reason: "Root canal, tooth 36", dentist: "Dr. Molina", room: "Room 2", note: "Stage 1 of 2 in the plan" },
-        { patient: "José Rivera", reason: "Orthodontic check-up", dentist: "Dr. Fuentes", room: "Room 1", note: "Archwire change" },
-        { patient: "Lucía Ordóñez", reason: "Whitening", dentist: "Dr. Paz", room: "Room 1", note: "" },
-        { patient: "Mariana López", reason: "First evaluation", dentist: "Dr. Molina", room: "Room 2", note: "Cavity in tooth 16" },
+        { patient: "José Rivera", reason: "Pediatric visit", dentist: "Dr. Fuentes", room: "Room 1", note: "Vaccines up to date" },
+        { patient: "Lucía Ordóñez", reason: "Dental cleaning", dentist: "Dr. Paz", room: "Room 1", note: "" },
+        { patient: "Mariana López", reason: "First visit", dentist: "Dr. Paz", room: "Room 1", note: "High blood pressure" },
       ],
     },
   },
   sample: "Sample data",
+  tabs: { label: "Show the path for", general: "General practice", dental: "Dentistry" },
+  general: {
+    title: "One high blood pressure reading,",
+    titleSoft: "followed to the next check-up.",
+    patient: "Mariana López",
+    amounts: ["No charges", "To collect", "Balance", "Balance"],
+    paid: "Paid",
+    states: ["Blood pressure 150/95", "Treatment prescribed", "Partial payment received", "Check-up scheduled"],
+    steps: [
+      {
+        date: "Jan 12",
+        title: "The visit goes on the record",
+        body: "Note the reason, vital signs, physical exam and diagnosis, with its ICD-10 code if you use it.",
+      },
+      {
+        date: "Jan 12",
+        title: "The prescription is ready to sign",
+        body: "Enter the medicine, dose and days with the patient's allergies in view. It comes out as a PDF, like exam orders and referrals.",
+      },
+      {
+        date: "Jan 12",
+        title: "Collect in full or in parts",
+        body: "What you did in the visit goes to the bill at your catalog price. Whatever is left stays pending in Payments.",
+      },
+      {
+        date: "Jan 19",
+        title: "You know who needs to come back",
+        body: "See which exams are missing and which patients are due. Message them on WhatsApp or book the appointment from the list.",
+      },
+    ],
+    docs: [
+      { heading: "Visit", rows: [["Blood pressure", "150/95"], ["Allergies", "Penicillin"], ["Diagnosis", "I10, hypertension"]] },
+      { heading: "Prescription", rows: [["Medicine", "Losartan 50 mg"], ["How to take it", "1 tablet every 24 hours"], ["For", "30 days"]] },
+      { heading: "Visit bill", rows: [["General visit", 600], ["Electrocardiogram", 900], ["Cash payment", -1000], ["Balance", 500]] },
+      { heading: "Follow-up", rows: [["Creatinine test", "Result received"], ["Bank transfer", -500], ["Balance", 0], ["Next check-up", "February 12"]] },
+    ],
+  },
   story: {
     title: "One cavity in tooth 16,",
     titleSoft: "followed all the way to the receipt.",
@@ -258,14 +340,15 @@ const en: LandingContent = {
     titleSoft: "With users, roles and permissions you define.",
     groups: [
       { who: "Front desk", items: ["Appointments and calendar", "Send appointments by email", "Appointment requests from the web", "Payments and receipts"] },
-      { who: "Dentists", items: ["Permanent and primary tooth chart", "Records, history and files", "Staged plans and follow-ups", "Medical certificates in PDF"] },
+      { who: "Providers", items: ["Records, vital signs and files", "Prescriptions, exams and referrals in PDF", "Vaccines and growth charts", "Tooth chart and staged plans"] },
       { who: "Administration", items: ["Services, promotions and quotes", "Supply inventory", "Insurance and financing", "Providers, staff and rooms"] },
       { who: "Management", items: ["Income statement and metrics", "Fees by provider", "Reports that export to Excel", "Change log"] },
     ],
   },
   scenes: {
     frontDesk: { days: ["Wed", "Thu", "Fri"], patient: "Sofía Cruz", request: "Web request", sent: "Sent by email" },
-    admin: { items: ["Gloves", "Anesthetic", "Resin"], low: "Low" },
+    care: ["Vital signs and diagnosis", "Prescription in PDF", "Next check-up"],
+    admin: { items: ["Gloves", "Gauze", "Syringes"], low: "Low" },
     management: { heading: "Provider fees, January", providers: ["Dr. Paz", "Dr. Molina", "Dr. Fuentes"] },
   },
   site: {
@@ -275,13 +358,13 @@ const en: LandingContent = {
     clinic: "Your clinic",
     request: "Book appointment",
     services: [
+      ["General visit", "30 min"],
       ["Dental cleaning", "45 min"],
-      ["Whitening", "60 min"],
       ["Orthodontics", "Upon evaluation"],
     ],
     hours: "Monday to Friday, 8:00 to 17:00",
     received: "Request received",
-    receivedDetail: "Dental cleaning, Thursday, January 14",
+    receivedDetail: "General visit, Thursday, January 14",
   },
   pricing: {
     title: "Plans sized to your team.",
@@ -299,6 +382,10 @@ const en: LandingContent = {
   faq: {
     title: "Before you start",
     items: [
+      [
+        "Which specialties can use it?",
+        "It is made for general practice and dentistry. Everyone gets scheduling, records, prescriptions, exams, referrals and payments. Dental clinics also get the tooth chart. You choose yours when you register.",
+      ],
       ["Does it work for a small practice?", "Yes. Plans vary by number of users, so you can start with a small team and move to another plan as you grow."],
       [
         "How is it set up?",
@@ -313,7 +400,7 @@ const en: LandingContent = {
     ],
   },
   close: { title: "Your next visit can start here.", first: "Your first visit" },
-  footer: { privacy: "Privacy policy", login: "Sign in", tagline: "Software for dental clinics" },
+  footer: { privacy: "Privacy policy", login: "Sign in", tagline: "Software for practices and clinics" },
   skip: "Skip to content",
 };
 

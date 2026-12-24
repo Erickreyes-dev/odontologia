@@ -214,6 +214,7 @@ export async function registerTenantWithGoogle(input: DatosClinica & { credentia
       periodoPlan: datos.periodoPlan,
       contactoNombre: identity.name.slice(0, 120),
       contactoCorreo: identity.email,
+      odontologia: datos.odontologia,
       teamSize: datos.teamSize,
       paisCodigo: datos.paisCodigo,
       monedaCodigo: resolveCurrencyByCountry(datos.paisCodigo).currency,
