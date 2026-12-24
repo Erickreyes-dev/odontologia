@@ -6,6 +6,7 @@ import {
   Building2,
   CalendarDays,
   ChartColumn,
+  CirclePlay,
   ClipboardList,
   House,
   Package,
@@ -27,6 +28,7 @@ const ICONS: Record<NavSectionKey, LucideIcon> = {
   finanzas: ChartColumn,
   catalogo: Package,
   ajustes: Settings,
+  tutoriales: CirclePlay,
   sitio: Building2,
 };
 

@@ -197,6 +197,23 @@ model CuentaBancaria {
   updateAt DateTime @updatedAt
 }
 
+/// Videos tutoriales del sistema. Son los mismos para todas las clínicas.
+model TutorialVideo {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  modulo      String   @db.VarChar(40)
+  titulo      String   @db.VarChar(120)
+  descripcion String?  @db.Text
+  videoKey    String   @unique @db.VarChar(120)
+  imagenKey   String?  @db.VarChar(120)
+  /// En segundos.
+  duracion    Int?
+  publicado   Boolean  @default(true)
+  createAt    DateTime @default(now())
+  updateAt    DateTime @updatedAt
+
+  @@index([modulo])
+}
+
 model WhatsappConnection {
   id                String    @id @default(uuid()) @db.VarChar(36)
   tenantId          String    @db.VarChar(36)

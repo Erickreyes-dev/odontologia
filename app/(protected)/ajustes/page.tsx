@@ -20,7 +20,7 @@ import {
 import { getSessionPermisos } from "@/auth";
 import NoAcceso from "@/components/noAccess";
 import { getServerTranslator } from "@/lib/i18n/settings";
-import { AJUSTES_GRUPOS } from "@/lib/navigation";
+import { AJUSTES_GRUPOS, puedeAbrir } from "@/lib/navigation";
 
 const ICONS: Record<string, LucideIcon> = {
   "/mi-clinica": Building2,
@@ -42,7 +42,7 @@ export default async function AjustesPage() {
   const [permisos, { t }] = await Promise.all([getSessionPermisos(), getServerTranslator()]);
   const grupos = AJUSTES_GRUPOS.map((grupo) => ({
     ...grupo,
-    pages: grupo.pages.filter((page) => permisos?.includes(page.permiso)),
+    pages: grupo.pages.filter((page) => puedeAbrir(page, permisos ?? [])),
   })).filter((grupo) => grupo.pages.length > 0);
 
   if (grupos.length === 0) return <NoAcceso />;

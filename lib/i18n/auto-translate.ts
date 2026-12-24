@@ -564,7 +564,7 @@ const wordEsToEn: Record<string, string> = {
 const phraseEnToEs = Object.fromEntries(Object.entries(phraseEsToEn).map(([es, en]) => [en, es]));
 // Estas palabras se escriben igual en español. Traducirlas dañaba textos correctos:
 // "Caries dental" salía como "Caries odontológico" e "Ir a facturación" como "Ir una facturación".
-const ALREADY_SPANISH = new Set(["a", "dental", "id"]);
+const ALREADY_SPANISH = new Set(["a", "dental", "doctor", "id"]);
 const wordEnToEs = Object.fromEntries(
   Object.entries(wordEsToEn)
     .filter(([, en]) => !ALREADY_SPANISH.has(en))

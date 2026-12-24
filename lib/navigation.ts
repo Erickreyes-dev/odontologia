@@ -2,7 +2,8 @@
  * Mapa único del sistema. El menú lateral, las pestañas de cada módulo y la página de Ajustes salen de aquí.
  * Las etiquetas son claves de `lib/i18n/translations.ts`.
  */
-export type NavPage = { titleKey: string; url: string; permiso: string; descriptionKey?: string };
+/** Con `permiso` en null, la página es para todos los que usan el sistema. */
+export type NavPage = { titleKey: string; url: string; permiso: string | null; descriptionKey?: string };
 
 export type NavSectionKey =
   | "inicio"
@@ -13,6 +14,7 @@ export type NavSectionKey =
   | "finanzas"
   | "catalogo"
   | "ajustes"
+  | "tutoriales"
   | "sitio";
 
 export type NavSection = {
@@ -135,6 +137,12 @@ export const NAV_SECTIONS: NavSection[] = [
     pages: AJUSTES_GRUPOS.flatMap((grupo) => grupo.pages),
   },
   {
+    key: "tutoriales",
+    titleKey: "nav.tutorials",
+    grupo: "gestion",
+    pages: [{ titleKey: "nav.tutorials", url: "/tutoriales", permiso: null }],
+  },
+  {
     key: "sitio",
     titleKey: "nav.site",
     grupo: "plataforma",
@@ -143,16 +151,19 @@ export const NAV_SECTIONS: NavSection[] = [
       { titleKey: "nav.clinics", url: "/tenants", permiso: "ver_tenants" },
       { titleKey: "sidebar.packages", url: "/paquetes", permiso: "ver_paquetes" },
       { titleKey: "nav.siteTransfers", url: "/dashboard-admin/transferencias", permiso: "gestionar_tenants" },
+      { titleKey: "nav.tutorials", url: "/dashboard-admin/tutoriales", permiso: "gestionar_tenants" },
       { titleKey: "nav.siteAccess", url: "/dashboard-admin/accesos", permiso: "gestionar_tenants" },
     ],
   },
 ];
 
+export const puedeAbrir = (page: Pick<NavPage, "permiso">, permisos: string[]) => page.permiso === null || permisos.includes(page.permiso);
+
 /** Secciones y páginas que esta persona puede abrir. */
 export function getAllowedSections(permisos: string[]): NavSection[] {
   return NAV_SECTIONS.map((section) => ({
     ...section,
-    pages: section.pages.filter((page) => permisos.includes(page.permiso)),
+    pages: section.pages.filter((page) => puedeAbrir(page, permisos)),
   })).filter((section) => section.pages.length > 0);
 }
 

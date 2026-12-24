@@ -63,6 +63,8 @@ const DEFAULT_RATE_LIMIT: RateLimitConfig = { limit: 120, windowMs: 60_000 };
 
 const ROUTE_RATE_LIMITS: Record<string, RateLimitConfig> = {
   "/api/auth": { limit: 20, windowMs: 60_000 },
+  // Una pantalla pide 14 portadas y un video grande sube en 100 partes. Cada pedido comprueba la sesión.
+  "/api/tutoriales": { limit: 600, windowMs: 60_000 },
   "/api": { limit: 80, windowMs: 60_000 },
   "/dashboard-admin": { limit: 90, windowMs: 60_000 },
   "/tenants": { limit: 80, windowMs: 60_000 },
@@ -231,6 +233,7 @@ export async function middleware(req: NextRequest) {
     "/profile",
     "/mi-clinica",
     "/ajustes",
+    "/tutoriales",
     "/configuracion-inicial",
     "/billing",
     "/suscripcion",

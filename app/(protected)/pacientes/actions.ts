@@ -142,6 +142,11 @@ function buildBooleanFilter(term: string): boolean | undefined {
   return undefined;
 }
 
+/** Cada palabra puede estar en el nombre o en el apellido, para que "Ana Mejía" encuentre a Ana Mejía. */
+const porNombre = (texto: string): Prisma.PacienteWhereInput => ({
+  AND: texto.split(/\s+/).map((palabra) => ({ OR: [{ nombre: { contains: palabra } }, { apellido: { contains: palabra } }] })),
+});
+
 async function buildPacienteWhere(
   search?: string,
   filters?: Partial<Record<"identidad" | "nombre" | "telefono" | "fechaNacimiento" | "correo" | "genero" | "activo", string>>
@@ -154,8 +159,7 @@ async function buildPacienteWhere(
     and.push({
       OR: [
         { identidad: { contains: normalizedSearch } },
-        { nombre: { contains: normalizedSearch } },
-        { apellido: { contains: normalizedSearch } },
+        porNombre(normalizedSearch),
         { telefono: { contains: normalizedSearch } },
         { correo: { contains: normalizedSearch } },
         { genero: { contains: normalizedSearch } },
@@ -176,7 +180,7 @@ async function buildPacienteWhere(
 
   const nameTerm = filters?.nombre?.trim();
   if (nameTerm) {
-    and.push({ OR: [{ nombre: { contains: nameTerm } }, { apellido: { contains: nameTerm } }] });
+    and.push(porNombre(nameTerm));
   }
 
   const activeTerm = filters?.activo?.trim();
