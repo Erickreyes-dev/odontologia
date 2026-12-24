@@ -41,6 +41,8 @@ model Tenant {
   trialEndsAt      DateTime? @db.DateTime(3)
   fechaExpiracion  DateTime? @db.DateTime(3)
   estado           String    @default("vigente") @db.VarChar(20)
+  /// Módulo de odontología: odontograma y preguntas de la boca. Sin él, es un consultorio general.
+  odontologia      Boolean   @default(true)
   recordatoriosCorreo             Boolean  @default(false)
   paypalCustomerId                String?  @db.VarChar(120)
   /// Vencimiento del que ya se avisó por correo, y con cuántos días de anticipación fue el último aviso.
@@ -91,6 +93,7 @@ model Tenant {
   ordenesCobro           OrdenDeCobro[]
   cuotasFinanciamiento   CuotaFinanciamiento[]
   constanciasMedicas     ConstanciaMedica[]
+  recetas                Receta[]
   expedientesClinicos    ExpedienteClinicoPaciente[]
   recibos                Recibo[]
   reciboDetalles         ReciboDetalle[]
@@ -453,6 +456,7 @@ model Paciente {
   archivos           PacienteArchivo[]
   conocioClinicaCatalogo CatalogoConocioClinica? @relation(fields: [conocioClinicaCatalogoId], references: [id], onDelete: SetNull)
   decisionAgendarCatalogo CatalogoDecisionPaciente? @relation(fields: [decisionAgendarCatalogoId], references: [id], onDelete: SetNull)
+  recetas Receta[]
 
   @@unique([tenantId, identidad])
   @@index([tenantId])
@@ -555,6 +559,10 @@ model Medico {
   profesionId String    @db.VarChar(36)
   profesion   Profesion @relation(fields: [profesionId], references: [id])
 
+  /// Atiende odontología: ve el odontograma, si su clínica tiene el módulo.
+  odontologia     Boolean @default(true)
+  numeroColegiado String? @db.VarChar(40)
+
   activo   Boolean  @db.Bit(1)
   createAt DateTime @default(now())
   updateAt DateTime @updatedAt
@@ -565,6 +573,7 @@ model Medico {
   planTratamientos   PlanTratamiento[]
   planEtapas         PlanEtapa[]
   constanciasMedicas ConstanciaMedica[]
+  recetas            Receta[]
   ingresos           Ingreso[]
   honorariosMedicos  HonorarioMedico[]
 
@@ -630,6 +639,7 @@ model Cita {
 
   consulta     Consulta?
   seguimientos Seguimiento[]
+  recetas Receta[]
 
   @@index([tenantId])
   @@index([pacienteId])
@@ -647,6 +657,16 @@ model Consulta {
   diagnostico           String?   @db.VarChar(255)
   notas                 String?   @db.Text
   observacionesClinicas String?   @db.Text
+  examenFisico          String?   @db.Text
+  presionSistolica      Int?      @db.SmallInt
+  presionDiastolica     Int?      @db.SmallInt
+  frecuenciaCardiaca    Int?      @db.SmallInt
+  frecuenciaRespiratoria Int?     @db.SmallInt
+  temperatura           Decimal?  @db.Decimal(3, 1)
+  saturacion            Int?      @db.SmallInt
+  /// Siempre en kilos, aunque se escriba en libras.
+  pesoKg                Decimal?  @db.Decimal(6, 3)
+  tallaCm               Decimal?  @db.Decimal(4, 1)
   piezasTratadas        String?   @db.Text
   odontogramaDetalle    String?   @db.LongText
   total                 Decimal   @default(0) @db.Decimal(10, 2)
@@ -1454,6 +1474,34 @@ model ConstanciaMedica {
   @@index([tenantId])
   @@index([pacienteId])
   @@index([medicoId])
+}
+
+/// No se edita ni se borra: si tiene un error, se anula y se hace otra.
+model Receta {
+  id         String  @id @default(uuid()) @db.VarChar(36)
+  tenantId   String  @db.VarChar(36)
+  pacienteId String  @db.VarChar(36)
+  medicoId   String  @db.VarChar(36)
+  citaId     String? @db.VarChar(36)
+
+  fecha        DateTime @default(now()) @db.DateTime(3)
+  /// Lista de { nombre, dosis, duracion, cantidad }.
+  medicamentos Json
+  indicaciones String?  @db.Text
+  anulada      Boolean  @default(false)
+
+  createAt DateTime @default(now())
+  updateAt DateTime @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  paciente Paciente @relation(fields: [pacienteId], references: [id])
+  medico   Medico   @relation(fields: [medicoId], references: [idEmpleado])
+  cita     Cita?    @relation(fields: [citaId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([pacienteId])
+  @@index([medicoId])
+  @@index([citaId])
 }
 
 

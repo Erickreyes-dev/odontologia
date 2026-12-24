@@ -1,3 +1,5 @@
+import { NOMBRES_MATERIALES } from "./materiales";
+
 const n = (value: unknown) => Number(value ?? 0);
 
 type EstadoResultadosInput = {
@@ -22,7 +24,7 @@ export function calcularEstadoResultados({ ingresos, egresos, honorarios, pacien
   const gastosOperacionPorTipo = agruparEgresosPorCategoria("GASTOS_OPERACION");
   const gastosFinancierosPorTipo = agruparEgresosPorCategoria("GASTOS_FINANCIEROS");
   const impuestosPorTipo = agruparEgresosPorCategoria("IMPUESTOS");
-  const materiales = costosPorTipo["Materiales Odontológicos"] ?? 0;
+  const materiales = NOMBRES_MATERIALES.reduce((total, nombre) => total + (costosPorTipo[nombre] ?? 0), 0);
   const laboratorio = costosPorTipo["Laboratorio"] ?? 0;
   const costos = honorariosMedicos + totalPorTipo(costosPorTipo);
   const gastosOperacion = totalPorTipo(gastosOperacionPorTipo);

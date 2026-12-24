@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { getMedicoById } from "../../actions";
 import { getEmpleados } from "@/app/(protected)/empleados/actions";
 import { getProfesionesActivas } from "@/app/(protected)/profesiones/actions";
+import { tieneOdontologia } from "@/lib/especialidad";
 import { MedicoFormulario } from "../../components/Form";
 
 
@@ -31,6 +32,8 @@ export default async function EditMedico(props: { params: Promise<{ id: string }
     idEmpleado: medico.idEmpleado,
     profesionId: medico.profesionId,
     activo: medico.activo,
+    odontologia: medico.odontologia,
+    numeroColegiado: medico.numeroColegiado ?? "",
   };
 
   return (
@@ -42,6 +45,7 @@ export default async function EditMedico(props: { params: Promise<{ id: string }
       />
       <MedicoFormulario
         isUpdate={true}
+        clinicaDental={await tieneOdontologia()}
         empleados={empleados}
         initialData={initialData}
         profesiones={profesiones}

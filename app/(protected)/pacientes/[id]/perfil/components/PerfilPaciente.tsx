@@ -15,7 +15,7 @@ const CIFRA = "font-[family-name:var(--font-landing)] text-lg font-semibold lead
 const ENLACE = "text-sm font-medium text-cyan-800 underline-offset-4 hover:underline dark:text-cyan-300";
 
 type Props = ComponentProps<typeof PerfilSecciones> & {
-  edad: number | null;
+  edad: string | null;
   alertas: { tieneExpediente: boolean; alergias: string; otras: AlertaClinica[] };
   debe: number;
   vencido: number;
@@ -45,7 +45,7 @@ export function PerfilPaciente({ edad, alertas, debe, vencido, proxima, ultima, 
               {paciente.activo ? null : <span className="rounded-full bg-slate-200 px-2.5 py-0.5 font-sans text-[13px] font-medium leading-5 tracking-normal text-slate-700 dark:bg-slate-800 dark:text-slate-200">Inactivo</span>}
             </h1>
             <p className="mt-1 text-[15px] text-muted-foreground">
-              {[edad !== null && `${edad} años`, paciente.genero, paciente.identidad].filter(Boolean).join(" · ")}
+              {[edad, paciente.genero, paciente.identidad].filter(Boolean).join(" · ")}
             </p>
             <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
               {paciente.telefono ? (

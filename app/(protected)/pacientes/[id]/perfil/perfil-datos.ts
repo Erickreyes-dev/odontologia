@@ -4,6 +4,7 @@ import type { OdontogramaHistorialEntry } from "./components/PacienteOdontograma
 import { diaEnZona, horaEnZona, instante } from "@/lib/fecha-clinica";
 import type { Prisma } from "@/lib/generated/prisma";
 import { prisma } from "@/lib/prisma";
+import { leerSignos } from "@/lib/signos-vitales";
 import { tenantWhere } from "@/lib/tenant-query";
 import { getPagosRecibidos, getPorCobrar } from "@/app/(protected)/pagos/cobros-datos";
 import type { AlertaClinica, CitaPerfil, ConsultaPerfil, FinanciamientoPerfil, PlanPerfil } from "./perfil-tipos";
@@ -13,9 +14,6 @@ export const diaGuardado = (fecha: Date, zona: string) => {
   const iso = fecha.toISOString();
   return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : diaEnZona(fecha, zona);
 };
-
-export const edadEn = (nacimiento: string, hoy: string) =>
-  Number(hoy.slice(0, 4)) - Number(nacimiento.slice(0, 4)) - (hoy.slice(5) < nacimiento.slice(5) ? 1 : 0);
 
 function lista(texto: string | null): unknown[] {
   if (!texto) return [];
@@ -46,6 +44,15 @@ export async function getCitasPerfil(pacienteId: string, zona: string) {
           diagnostico: true,
           observacionesClinicas: true,
           notas: true,
+          examenFisico: true,
+          presionSistolica: true,
+          presionDiastolica: true,
+          frecuenciaCardiaca: true,
+          frecuenciaRespiratoria: true,
+          temperatura: true,
+          saturacion: true,
+          pesoKg: true,
+          tallaCm: true,
           piezasTratadas: true,
           odontogramaDetalle: true,
           total: true,
@@ -71,6 +78,8 @@ export async function getCitasPerfil(pacienteId: string, zona: string) {
           diagnostico: consulta.diagnostico,
           observacionesClinicas: consulta.observacionesClinicas,
           notas: consulta.notas,
+          examenFisico: consulta.examenFisico,
+          signos: leerSignos(consulta),
           piezas: piezasDe(consulta.piezasTratadas),
           total: Number(consulta.total),
           descuento: consulta.descuento === null ? null : Number(consulta.descuento),

@@ -3,6 +3,7 @@
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/lib/authz";
+import { tieneOdontologia } from "@/lib/especialidad";
 import { falloAlGuardar, type Resultado } from "@/lib/errores-accion";
 import { prisma, prismaSinBitacora } from "@/lib/prisma";
 import { renovarSesion } from "@/lib/session";
@@ -16,6 +17,7 @@ export async function guardarProfesional(entrada: ProfesionalDatos): Promise<Res
     const session = await requirePermission("crear_medicos");
     await requirePermission("crear_empleados");
     const tenantId = session.TenantId!;
+    const odontologia = await tieneOdontologia();
     const { soyYo, profesion, ...persona } = ProfesionalSchema.parse(entrada);
 
     // Sin la bitácora automática: escribe por otra conexión y esperaría al usuario que aquí se está modificando.
@@ -31,7 +33,7 @@ export async function guardarProfesional(entrada: ProfesionalDatos): Promise<Res
       const empleado = await tx.empleados.create({
         data: { id: randomUUID(), tenantId, ...persona, correo: usuario?.correo ?? "", puesto_id: puesto.Id, Vacaciones: 0, activo: true },
       });
-      await tx.medico.create({ data: { id: randomUUID(), tenantId, idEmpleado: empleado.id, profesionId: especialidad.id, activo: true } });
+      await tx.medico.create({ data: { id: randomUUID(), tenantId, idEmpleado: empleado.id, profesionId: especialidad.id, odontologia, activo: true } });
       if (usuario) await tx.usuarios.update({ where: { id: usuario.id }, data: { empleado_id: empleado.id } });
 
       // Si los servicios se crearon antes, este profesional también los ofrece.

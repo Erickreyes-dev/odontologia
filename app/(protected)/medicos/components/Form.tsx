@@ -12,6 +12,7 @@ import { z } from "zod";
 
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldError } from "@/components/ui/field";
 import { Controller, useForm } from "react-hook-form";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { MedicoSchema } from "../schema";
 import { createMedico, updateMedico } from "../actions";
@@ -23,12 +24,14 @@ export function MedicoFormulario({
   initialData,
   empleados,
   profesiones,
+  clinicaDental,
   redirectAfterSave = "/medicos",
 }: {
   isUpdate: boolean;
   initialData: z.infer<typeof MedicoSchema>;
   empleados: Empleado[];
   profesiones: Profesion[];
+  clinicaDental: boolean;
   redirectAfterSave?: string;
 }) {
   const router = useRouter();
@@ -150,6 +153,37 @@ export function MedicoFormulario({
           </Field>
         )}
       />
+
+      <Controller
+        name="numeroColegiado"
+        control={form.control}
+        render={({ field, fieldState }) => (
+          <Field data-invalid={fieldState.invalid}>
+            <FieldLabel htmlFor="medico-colegiado">Número de colegiado</FieldLabel>
+            <FieldContent>
+              <Input id="medico-colegiado" {...field} value={field.value ?? ""} maxLength={40} autoComplete="off" />
+            </FieldContent>
+            <FieldDescription>Sale en sus recetas, debajo de la firma.</FieldDescription>
+            {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+          </Field>
+        )}
+      />
+
+      {clinicaDental ? (
+        <Controller
+          name="odontologia"
+          control={form.control}
+          render={({ field }) => (
+            <Field>
+              <FieldLabel htmlFor="medico-odontologia">Atiende odontología</FieldLabel>
+              <FieldContent>
+                <Switch id="medico-odontologia" checked={field.value ?? true} onCheckedChange={field.onChange} onBlur={field.onBlur} />
+              </FieldContent>
+              <FieldDescription>Sus consultas llevan odontograma. Sin marcar, son de medicina general.</FieldDescription>
+            </Field>
+          )}
+        />
+      ) : null}
 
       {
         isUpdate && (<Controller

@@ -38,6 +38,7 @@ export function NuevaClinica({ paquetes, paises, dominio }: { paquetes: PaqueteO
   const [datos, setDatos] = useState(VACIO);
   const [tocados, setTocados] = useState({ slug: false, usuario: false });
   const [paisCodigo, setPais] = useState("HN");
+  const [odontologia, setOdontologia] = useState(true);
   const [paqueteId, setPaquete] = useState(disponibles[0]?.id ?? "");
   const [periodoPlan, setPeriodo] = useState<Periodo>("mensual");
   const [creada, setCreada] = useState<{ id: string; nombre: string; usuario: string; clave: string; url: string } | null>(null);
@@ -60,7 +61,7 @@ export function NuevaClinica({ paquetes, paises, dominio }: { paquetes: PaqueteO
 
   const guardar = async (event: FormEvent) => {
     event.preventDefault();
-    const revisado = nuevaClinicaSchema.safeParse({ ...datos, slug, adminUsuario, paisCodigo, paqueteId, periodoPlan });
+    const revisado = nuevaClinicaSchema.safeParse({ ...datos, slug, adminUsuario, paisCodigo, odontologia, paqueteId, periodoPlan });
     if (!revisado.success) return setError(revisado.error.issues[0].message);
     setError("");
     setGuardando(true);
@@ -122,6 +123,13 @@ export function NuevaClinica({ paquetes, paises, dominio }: { paquetes: PaqueteO
                     autoComplete="off"
                   />
                   <p id="clinica-slug-ayuda" data-no-auto-translate="true" className="break-all text-sm text-muted-foreground">{slug || "nombre"}.{dominio}</p>
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="clinica-especialidad">Especialidad</Label>
+                  <NativeSelect id="clinica-especialidad" value={odontologia ? "odontologia" : "general"} onChange={(event) => setOdontologia(event.target.value === "odontologia")}>
+                    <option value="odontologia">Odontología</option>
+                    <option value="general">Consultorio general</option>
+                  </NativeSelect>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="clinica-pais">País</Label>

@@ -11,6 +11,7 @@ import { PaginaSitio, SUBTITULO, TITULO } from "../../dashboard-admin/components
 import { getClinica, getPaquetesParaElegir } from "../clinicas-datos";
 import { dolares, periodoDe, textoVence } from "../clinicas-tipos";
 import { EstadoClinica } from "../components/EstadoClinica";
+import { ModuloOdontologia } from "../components/ModuloOdontologia";
 import { PlanClinica } from "../components/PlanClinica";
 import { ZonaRiesgo } from "../components/ZonaRiesgo";
 
@@ -66,6 +67,11 @@ export default async function ClinicaPage({ params }: { params: Promise<{ id: st
             ) : (
               <p className="text-[15px]">{clinica.plan}, pago {periodoDe(clinica.periodo).label.toLowerCase()}. {clinica.vence ? `Acceso hasta el ${fecha(clinica.vence)}.` : ""}</p>
             )}
+          </section>
+
+          <section className={TARJETA}>
+            <h2 className={cn(SUBTITULO, "mb-3")}>Especialidad</h2>
+            {puedeGestionar ? <ModuloOdontologia id={clinica.id} activo={clinica.odontologia} /> : <p className="text-[15px]">{clinica.odontologia ? "Odontología" : "Consultorio general"}</p>}
           </section>
 
           <section className={TARJETA}>

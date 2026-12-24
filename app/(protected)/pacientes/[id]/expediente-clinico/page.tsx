@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ArrowLeft, ClipboardPlus, Save } from "lucide-react";
 import { ArchivoUploader } from "@/components/archivo-uploader";
+import { tieneOdontologia } from "@/lib/especialidad";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { eliminarArchivoPaciente, getArchivosPaciente, getExpedienteClinicoByPaciente, getPacienteById, registrarArchivoPaciente, saveExpedienteClinicoPaciente } from "../../actions";
@@ -56,13 +57,16 @@ export default async function ExpedienteClinicoPage(props: { params: Promise<{ i
     return <NoAcceso />;
   }
 
-  const [paciente, expediente, archivosPaciente] = await Promise.all([
+  const [paciente, expediente, archivosPaciente, odontologia] = await Promise.all([
     getPacienteById(params.id),
     getExpedienteClinicoByPaciente(params.id),
     getArchivosPaciente(params.id),
+    tieneOdontologia(),
   ]);
 
   if (!paciente) redirect("/pacientes");
+  // En un consultorio general los signos vitales se anotan en cada consulta. Aquí solo quedan los que ya estaban.
+  const verExamen = odontologia || Boolean(expediente?.presionArterial || expediente?.frecuenciaCardiaca || expediente?.temperatura || expediente?.frecuenciaRespiratoria);
 
   async function saveAction(formData: FormData) {
     "use server";
@@ -140,7 +144,7 @@ export default async function ExpedienteClinicoPage(props: { params: Promise<{ i
 
         <Card>
           <CardHeader>
-            <CardTitle>Cuestionario odontológico y médico</CardTitle>
+            <CardTitle>{odontologia ? "Cuestionario odontológico y médico" : "Cuestionario médico"}</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-2">
             <YesNoSelect name="enfermedadesSanguineas" label="¿Enfermedades sanguíneas?" value={expediente?.enfermedadesSanguineas} />
@@ -148,35 +152,43 @@ export default async function ExpedienteClinicoPage(props: { params: Promise<{ i
             <YesNoSelect name="problemasCardiacos" label="¿Problemas cardíacos?" value={expediente?.problemasCardiacos} />
             <TextAreaField name="problemasCardiacosCuales" label="¿Cuáles problemas cardíacos?" value={expediente?.problemasCardiacosCuales} />
             <TextAreaField name="otraEnfermedad" label="¿Padece de alguna otra enfermedad?" value={expediente?.otraEnfermedad} />
-            <TextField name="cepilladoDentalFrecuencia" label="¿Cuántas veces al día se cepilla los dientes?" value={expediente?.cepilladoDentalFrecuencia} />
-            <YesNoSelect name="sangranEncias" label="¿Le sangran sus encías?" value={expediente?.sangranEncias} />
-            <YesNoSelect name="hemorragiasExtraccion" label="¿Hemorragias anormales después de una extracción?" value={expediente?.hemorragiasExtraccion} />
-            <YesNoSelect name="bruxismo" label="¿Hace rechinar o aprieta los dientes?" value={expediente?.bruxismo} />
-            <TextAreaField name="otraMolestiaBoca" label="Otra molestia en la boca" value={expediente?.otraMolestiaBoca} />
+            {odontologia ? (
+              <>
+                <TextField name="cepilladoDentalFrecuencia" label="¿Cuántas veces al día se cepilla los dientes?" value={expediente?.cepilladoDentalFrecuencia} />
+                <YesNoSelect name="sangranEncias" label="¿Le sangran sus encías?" value={expediente?.sangranEncias} />
+                <YesNoSelect name="hemorragiasExtraccion" label="¿Hemorragias anormales después de una extracción?" value={expediente?.hemorragiasExtraccion} />
+                <YesNoSelect name="bruxismo" label="¿Hace rechinar o aprieta los dientes?" value={expediente?.bruxismo} />
+                <TextAreaField name="otraMolestiaBoca" label="Otra molestia en la boca" value={expediente?.otraMolestiaBoca} />
+              </>
+            ) : null}
             <TextAreaField name="alergias" label="Alergias" value={expediente?.alergias} />
             <TextAreaField name="operacionGrandeReciente" label="¿Alguna operación grande en los últimos años?" value={expediente?.operacionGrandeReciente} />
             <TextAreaField name="medicacionPermanente" label="¿Toma medicación de manera permanente?" value={expediente?.medicacionPermanente} />
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Examen clínico</CardTitle>
-            <CardDescription>Signos vitales y evaluación clínica.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            <div className="grid gap-4 md:grid-cols-4">
-              <TextField name="presionArterial" label="PA (mmHg)" value={expediente?.presionArterial} placeholder="120/80" />
-              <TextField name="frecuenciaCardiaca" label="FC (bpm)" value={expediente?.frecuenciaCardiaca} placeholder="75" />
-              <TextField name="temperatura" label="Temperatura (°C)" value={expediente?.temperatura} placeholder="36.5" />
-              <TextField name="frecuenciaRespiratoria" label="FR (r/m)" value={expediente?.frecuenciaRespiratoria} placeholder="16" />
-            </div>
-            <div className="grid gap-4 md:grid-cols-2">
-              <TextAreaField name="examenExtraoral" label="Examen extraoral" value={expediente?.examenExtraoral} />
-              <TextAreaField name="examenIntraoral" label="Examen intraoral" value={expediente?.examenIntraoral} />
-            </div>
-          </CardContent>
-        </Card>
+        {verExamen ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Examen clínico</CardTitle>
+              <CardDescription>Signos vitales y evaluación clínica.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="grid gap-4 md:grid-cols-4">
+                <TextField name="presionArterial" label="PA (mmHg)" value={expediente?.presionArterial} placeholder="120/80" />
+                <TextField name="frecuenciaCardiaca" label="FC (bpm)" value={expediente?.frecuenciaCardiaca} placeholder="75" />
+                <TextField name="temperatura" label="Temperatura (°C)" value={expediente?.temperatura} placeholder="36.5" />
+                <TextField name="frecuenciaRespiratoria" label="FR (r/m)" value={expediente?.frecuenciaRespiratoria} placeholder="16" />
+              </div>
+              {odontologia ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  <TextAreaField name="examenExtraoral" label="Examen extraoral" value={expediente?.examenExtraoral} />
+                  <TextAreaField name="examenIntraoral" label="Examen intraoral" value={expediente?.examenIntraoral} />
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+        ) : null}
 
         <div className="sticky bottom-4 flex justify-end">
           <Button type="submit" size="lg" className="shadow-lg">

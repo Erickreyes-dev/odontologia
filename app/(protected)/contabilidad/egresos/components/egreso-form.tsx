@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
+import { esMateriales, NOMBRES_MATERIALES } from "@/lib/accounting/materiales";
 import { createEgreso } from "../../actions";
 
 type Tipo = { id: string; nombre: string; descripciones?: { id: string; nombre: string }[] };
@@ -15,7 +16,7 @@ export type Catalogs = {
   equipos: Option[];
 };
 
-const specialTypes = ["Materiales Odontológicos", "Laboratorio", "Equipos e Instrumentos"];
+const specialTypes = [...NOMBRES_MATERIALES, "Laboratorio", "Equipos e Instrumentos"];
 
 type InitialData = {
   tipoEgresoId: string;
@@ -55,7 +56,7 @@ export function EgresoForm({
   const isLaboratorio = tipo?.nombre === "Laboratorio";
   const options = useMemo(() => {
     if (!tipo) return [];
-    if (tipo.nombre === "Materiales Odontológicos") return catalogs.productos;
+    if (esMateriales(tipo.nombre)) return catalogs.productos;
     if (tipo.nombre === "Laboratorio") return catalogs.serviciosLaboratorio;
     if (tipo.nombre === "Equipos e Instrumentos") return catalogs.equipos;
     return tipo.descripciones ?? [];
@@ -87,7 +88,7 @@ export function EgresoForm({
     }
 
     const payload: Record<string, unknown> = { tipoEgresoId: tipoId, descripcionManual, cantidad, metodoPago, monto, comentario, fecha: new Date(fecha) };
-    if (tipo?.nombre === "Materiales Odontológicos" && selectedId) payload.productoId = selectedId;
+    if (esMateriales(tipo?.nombre) && selectedId) payload.productoId = selectedId;
     else if (tipo?.nombre === "Laboratorio" && selectedId) {
       payload.servicioId = selectedId;
       payload.consultaId = consultaId;

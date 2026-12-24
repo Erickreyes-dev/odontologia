@@ -363,7 +363,7 @@ async function enviarCorreoCotizacion(id: string): Promise<{ success: true } | {
     await emailService.sendMail({
       to: cotizacion.paciente.correo,
       from: buildDoctorFromAddress(doctorName),
-      subject: `Cotización dental - Dr(a). ${doctorName}`,
+      subject: `Cotización - Dr(a). ${doctorName}`,
       html: generateCotizacionEmailHtml({
         pacienteNombre: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
         medicoNombre: doctorName,
@@ -422,7 +422,7 @@ export async function sendCotizacionWhatsapp(
       to: cotizacion.paciente.telefono,
       recipientName: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
       body: [
-        "Te compartimos tu cotización dental:",
+        "Te compartimos tu cotización:",
         `Fecha: ${formatWhatsappDate(new Date(cotizacion.fecha))}`,
         `Estado: ${cotizacion.estado}`,
         `Total: ${formatMoneyAmount(Number(cotizacion.total), currency)}`,

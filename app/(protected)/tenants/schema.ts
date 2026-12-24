@@ -12,6 +12,7 @@ export const nuevaClinicaSchema = z.object({
     .max(50, "La dirección web admite hasta 50 letras.")
     .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "En la dirección web usa minúsculas, números y guiones."),
   paisCodigo: z.string().length(2),
+  odontologia: z.boolean().default(true),
   paqueteId: z.string().uuid("Elige un paquete."),
   periodoPlan: periodo,
   adminNombre: z.string().trim().min(3, "Escribe el nombre de la persona encargada.").max(120),

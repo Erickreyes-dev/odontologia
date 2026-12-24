@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { signosVitalesCampos } from "@/lib/signos-vitales";
 
 export const ConsultaSchema = z.object({
   id: z.string().optional(),
@@ -7,6 +8,8 @@ export const ConsultaSchema = z.object({
   diagnostico: z.string().nullable().optional(),
   notas: z.string().nullable().optional(),
   observacionesClinicas: z.string().nullable().optional(),
+  examenFisico: z.string().max(10_000, "El examen físico es muy largo").nullable().optional(),
+  ...signosVitalesCampos,
   piezasTratadas: z.array(z.number()).optional().nullable(),
   odontogramaDetalle: z.array(z.object({
     toothId: z.number(),
@@ -60,6 +63,11 @@ export const ConsultaSchema = z.object({
       }).optional(),
     }).optional(),
   }).optional(),
+}).superRefine(({ presionSistolica: alta, presionDiastolica: baja }, contexto) => {
+  const falla = (message: string) => contexto.addIssue({ code: z.ZodIssueCode.custom, path: ["presionSistolica"], message });
+  if ((alta ?? null) === null && (baja ?? null) === null) return;
+  if (!alta || !baja) falla("Presión: escribe los dos números, por ejemplo 120 y 80.");
+  else if (alta <= baja) falla("Presión: el primer número es el más alto, por ejemplo 120 y 80.");
 });
 
 export type Consulta = z.infer<typeof ConsultaSchema>;

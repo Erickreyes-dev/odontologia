@@ -8,7 +8,9 @@ import { revalidatePath } from "next/cache";
 import type * as z from "zod";
 import { Consulta, ConsultaSchema } from "./schema";
 import { bloquearFinanciamiento, cuotasSinOrden } from "@/lib/cobros";
+import { mensajeDeError } from "@/lib/mensaje-error";
 import { promocionVigente } from "@/lib/promociones";
+import { leerSignos, SIGNOS } from "@/lib/signos-vitales";
 import { tenantWhere } from "@/lib/tenant-query";
 import { getTenantContext } from "@/lib/tenant";
 import { Prisma } from "@/lib/generated/prisma";
@@ -151,6 +153,8 @@ export async function getConsultaByCitaId(citaId: string): Promise<Consulta | nu
       diagnostico: r.diagnostico,
       notas: r.notas,
       observacionesClinicas: r.observacionesClinicas,
+      examenFisico: r.examenFisico,
+      ...leerSignos(r),
       piezasTratadas: parsePiezasTratadas(r.piezasTratadas),
       odontogramaDetalle: parseOdontogramaDetalle(r.odontogramaDetalle),
       total: Number(r.total),
@@ -232,6 +236,8 @@ export async function getConsultaById(id: string): Promise<Consulta | null> {
       diagnostico: r.diagnostico,
       notas: r.notas,
       observacionesClinicas: r.observacionesClinicas,
+      examenFisico: r.examenFisico,
+      ...leerSignos(r),
       piezasTratadas: parsePiezasTratadas(r.piezasTratadas),
       odontogramaDetalle: parseOdontogramaDetalle(r.odontogramaDetalle),
       total: Number(r.total),
@@ -322,6 +328,8 @@ async function guardarConsultaEnTx(tx: Prisma.TransactionClient, datos: DatosCon
     diagnostico: datos.diagnostico,
     notas: datos.notas,
     observacionesClinicas: datos.observacionesClinicas,
+    examenFisico: datos.examenFisico?.trim() || null,
+    ...Object.fromEntries(SIGNOS.map((campo) => [campo, datos[campo] ?? null])),
     piezasTratadas: JSON.stringify(datos.piezasTratadas ?? []),
     odontogramaDetalle: JSON.stringify(datos.odontogramaDetalle ?? []),
     seguimientoId: datos.seguimientoId || null,
@@ -407,7 +415,7 @@ export async function upsertConsulta(data: Consulta): Promise<{ success: true; d
     return { success: true, data: consulta ?? { ...datos, id: consultaId } };
   } catch (error) {
     console.error("Error al guardar consulta:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error desconocido al guardar consulta" };
+    return { success: false, error: mensajeDeError(error, "No se pudo guardar la consulta. Intenta de nuevo.") };
   }
 }
 
@@ -473,7 +481,7 @@ export async function finalizarConsulta(
     return { success: true, data: { consultaId: result.consultaId, ordenId: result.ordenId } };
   } catch (error) {
     console.error("Error al finalizar consulta:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error al finalizar consulta" };
+    return { success: false, error: mensajeDeError(error, "No se pudo finalizar la consulta. Intenta de nuevo.") };
   }
 }
 
@@ -596,6 +604,7 @@ export async function getCitaParaConsulta(citaId: string) {
         medico: {
           select: {
             idEmpleado: true,
+            odontologia: true,
             empleado: {
               select: {
                 nombre: true,
@@ -629,6 +638,21 @@ export async function getCitaParaConsulta(citaId: string) {
     console.error(`Error al obtener cita ${citaId}:`, error);
     return null;
   }
+}
+
+/** Los signos vitales de la visita más reciente antes de esta, si se tomaron. */
+export async function getSignosAnteriores(pacienteId: string, citaId: string, antesDe: Date) {
+  await requirePermission("ver_citas");
+  const anterior = await prisma.consulta.findFirst({
+    where: await tenantWhere<Prisma.ConsultaWhereInput>({
+      citaId: { not: citaId },
+      cita: { pacienteId, fechaHora: { lt: antesDe } },
+      OR: SIGNOS.map((campo) => ({ [campo]: { not: null } })),
+    }),
+    select: { ...(Object.fromEntries(SIGNOS.map((campo) => [campo, true])) as Record<(typeof SIGNOS)[number], true>), cita: { select: { fechaHora: true } } },
+    orderBy: { cita: { fechaHora: "desc" } },
+  });
+  return anterior ? { fecha: anterior.cita.fechaHora, signos: leerSignos(anterior) } : null;
 }
 
 /** Orden de cobro vigente de una consulta. Las anuladas no cuentan: después de anular se puede volver a cobrar. */

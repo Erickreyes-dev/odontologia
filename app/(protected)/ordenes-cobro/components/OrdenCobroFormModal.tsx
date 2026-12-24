@@ -113,7 +113,7 @@ function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", financiami
       {!cuota ? (
         <div className="space-y-1.5">
           <Label htmlFor="orden-concepto">¿Qué se le cobra?</Label>
-          <Input id="orden-concepto" value={concepto} maxLength={190} placeholder="Limpieza dental" onChange={(event) => setConcepto(event.target.value)} className="h-11" />
+          <Input id="orden-concepto" value={concepto} maxLength={190} placeholder="Consulta de valoración" onChange={(event) => setConcepto(event.target.value)} className="h-11" />
         </div>
       ) : null}
 

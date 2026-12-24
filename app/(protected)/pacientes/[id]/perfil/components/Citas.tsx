@@ -6,6 +6,7 @@ import { Money } from "@/components/tenant-currency";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { hora12, textoDia } from "@/lib/fecha-clinica";
+import { describirSignos } from "@/lib/signos-vitales";
 import { cn } from "@/lib/utils";
 import type { CitaPerfil, PermisosPerfil } from "../perfil-tipos";
 import { Lista, Seccion } from "./Seccion";
@@ -58,7 +59,7 @@ export function Citas({ citas, hoy, puede, accion }: { citas: CitaPerfil[]; hoy:
 export function DetalleConsulta({ cita, puedeEditar, onCerrar }: { cita: CitaPerfil | null; puedeEditar: boolean; onCerrar: () => void }) {
   const consulta = cita?.consulta;
   const notas = consulta
-    ? ([["Diagnóstico", consulta.diagnostico], ["Observaciones", consulta.observacionesClinicas], ["Notas", consulta.notas]] as const).filter(([, texto]) => texto?.trim())
+    ? ([["Signos vitales", describirSignos(consulta.signos).map(([nombre, valor]) => `${nombre}: ${valor}`).join(" · ")], ["Examen físico", consulta.examenFisico], ["Diagnóstico", consulta.diagnostico], ["Observaciones", consulta.observacionesClinicas], ["Notas", consulta.notas]] as const).filter(([, texto]) => texto?.trim())
     : [];
   return (
     <Dialog open={Boolean(consulta)} onOpenChange={(open) => !open && onCerrar()}>

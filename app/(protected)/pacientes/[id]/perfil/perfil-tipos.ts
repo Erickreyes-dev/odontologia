@@ -1,3 +1,5 @@
+import type { SignosVitales } from "@/lib/signos-vitales";
+
 export const SECCIONES = ["resumen", "citas", "tratamientos", "pagos", "archivos"] as const;
 export type Seccion = (typeof SECCIONES)[number];
 
@@ -7,6 +9,8 @@ export type ConsultaPerfil = {
   diagnostico: string | null;
   observacionesClinicas: string | null;
   notas: string | null;
+  examenFisico: string | null;
+  signos: SignosVitales;
   piezas: number[];
   total: number;
   descuento: number | null;

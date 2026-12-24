@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { Medico, MedicoSchema } from "./schema";
 import { Prisma } from "@/lib/generated/prisma";
+import { tieneOdontologia } from "@/lib/especialidad";
 import { tenantWhere, withTenantData } from "@/lib/tenant-query";
 
 /**
@@ -104,6 +105,8 @@ export async function getMedicoById(idEmpleado: string): Promise<Medico | null> 
       idEmpleado: r.idEmpleado,
       profesionId: r.profesionId,
       activo: r.activo,
+      odontologia: r.odontologia,
+      numeroColegiado: r.numeroColegiado,
       createAt: r.createAt,
       updateAt: r.updateAt,
     };
@@ -129,6 +132,9 @@ export async function createMedico(data: Medico): Promise<{ success: true; data:
         idEmpleado: validatedData.idEmpleado,
         profesionId: validatedData.profesionId,
         activo: validatedData.activo,
+        numeroColegiado: validatedData.numeroColegiado || null,
+        // En un consultorio general nadie atiende odontología: si después se activa el módulo, se marca a quien sí.
+        odontologia: (await tieneOdontologia()) && (validatedData.odontologia ?? true),
       }),
     });
 
@@ -171,6 +177,8 @@ export async function updateMedico(
       data: {
         ...(validatedData.profesionId && { profesionId: validatedData.profesionId }),
         ...(validatedData.activo !== undefined && { activo: validatedData.activo }),
+        ...(validatedData.numeroColegiado !== undefined && { numeroColegiado: validatedData.numeroColegiado || null }),
+        ...(validatedData.odontologia !== undefined && (await tieneOdontologia()) && { odontologia: validatedData.odontologia }),
       },
     });
 

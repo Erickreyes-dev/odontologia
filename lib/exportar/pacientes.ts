@@ -4,6 +4,8 @@ import { isTemporary, surfaceName, toothName } from "@/components/odontograma/an
 import { SURFACES, type OdontogramaEntry, type ToothSurface } from "@/components/odontograma/treatments";
 import { Prisma } from "@/lib/generated/prisma";
 import { prisma } from "@/lib/prisma";
+import { medicamentoSchema } from "@/lib/recetas";
+import { aLibras, masaCorporal } from "@/lib/signos-vitales";
 import { crearHoja, diaDe, type Columna, type Hoja } from "@/lib/excel/libro";
 import { cargarCobros } from "./cobros";
 import { cargarReferencias, codigo, columnasPaciente, legible, terminarLibro, type Exportacion } from "./comun";
@@ -27,6 +29,9 @@ function edadEn(nacimiento: Date | null, hoy: Date, zonaHoraria: string) {
 }
 
 type Expediente = Prisma.ExpedienteClinicoPacienteGetPayload<object>;
+
+/** Solo salen si la clínica tiene el módulo de odontología o si alguna vez se llenaron. */
+const PREGUNTAS_BOCA = new Set<keyof Expediente>(["cepilladoDentalFrecuencia", "sangranEncias", "hemorragiasExtraccion", "bruxismo", "otraMolestiaBoca", "examenExtraoral", "examenIntraoral"]);
 
 /** Preguntas del expediente, en el mismo orden que el formulario. */
 const PREGUNTAS_EXPEDIENTE: [keyof Expediente, string, "siNo"?][] = [
@@ -79,7 +84,7 @@ export async function exportarPacientes(exportacion: Exportacion) {
     return Promise.resolve(null);
   };
 
-  const [pacientes, expedientes, constancias, archivos] = await Promise.all([
+  const [pacientes, expedientes, constancias, archivos, recetas, tenant] = await Promise.all([
     prisma.paciente.findMany({
       where: { tenantId },
       orderBy: [{ nombre: "asc" }, { apellido: "asc" }],
@@ -102,9 +107,17 @@ export async function exportarPacientes(exportacion: Exportacion) {
       orderBy: { createAt: "desc" },
       select: { pacienteId: true, nombre: true, mimeType: true, size: true, createAt: true },
     }),
+    prisma.receta.findMany({
+      where: { tenantId },
+      orderBy: { fecha: "desc" },
+      select: { id: true, pacienteId: true, medicoId: true, fecha: true, medicamentos: true, indicaciones: true, anulada: true },
+    }),
+    prisma.tenant.findUnique({ where: { id: tenantId }, select: { odontologia: true } }),
   ]);
+  const odontologia = tenant?.odontologia ?? true;
+  const preguntas = PREGUNTAS_EXPEDIENTE.filter(([campo]) => odontologia || !PREGUNTAS_BOCA.has(campo) || expedientes.some((expediente) => expediente[campo] !== null));
 
-  const clinica = await incluir("ver_citas", "citas, consultas y odontograma", () => cargarClinica(tenantId));
+  const clinica = await incluir("ver_citas", odontologia ? "citas, consultas y odontograma" : "citas y consultas", () => cargarClinica(tenantId));
   const cotizaciones = await incluir("ver_cotizaciones", "cotizaciones", () => cargarCotizaciones(tenantId));
   const planes = await incluir("ver_planes_tratamiento", "planes de tratamiento y seguimientos", () => cargarPlanes(tenantId));
   const cobros = await incluir("ver_pagos", "órdenes de cobro, pagos, recibos y financiamientos", () => cargarCobros(exportacion, refs));
@@ -168,7 +181,7 @@ export async function exportarPacientes(exportacion: Exportacion) {
     crearHoja("Pacientes", "Datos de todos los pacientes, activos e inactivos, con sus totales.", pacientes, columnas),
     crearHoja("Expediente clínico", "Antecedentes, cuestionario médico y examen clínico.", expedientes, [
       ...columnasPaciente<Expediente>(refs, (e) => e.pacienteId),
-      ...PREGUNTAS_EXPEDIENTE.map(([campo, titulo, tipo]): Columna<Expediente> => ({ titulo, tipo, valor: (e) => e[campo] })),
+      ...preguntas.map(([campo, titulo, tipo]): Columna<Expediente> => ({ titulo, tipo, valor: (e) => e[campo] })),
       { titulo: "Actualizado el", tipo: "fechaHora", valor: (e) => e.updateAt },
     ]),
   );
@@ -224,6 +237,16 @@ export async function exportarPacientes(exportacion: Exportacion) {
         { titulo: "Doctor", valor: (c) => refs.medico(c.cita.medicoId) },
         { titulo: "Diagnóstico", valor: (c) => c.diagnostico },
         { titulo: "Observaciones clínicas", valor: (c) => c.observacionesClinicas },
+        { titulo: "Examen físico", valor: (c) => c.examenFisico },
+        { titulo: "Presión (mmHg)", valor: (c) => (c.presionSistolica && c.presionDiastolica ? `${c.presionSistolica}/${c.presionDiastolica}` : null) },
+        { titulo: "Pulso (por minuto)", tipo: "numero", valor: (c) => c.frecuenciaCardiaca },
+        { titulo: "Respiraciones (por minuto)", tipo: "numero", valor: (c) => c.frecuenciaRespiratoria },
+        { titulo: "Temperatura (°C)", tipo: "numero", valor: (c) => (c.temperatura === null ? null : Number(c.temperatura)) },
+        { titulo: "Oxígeno (%)", tipo: "numero", valor: (c) => c.saturacion },
+        { titulo: "Peso (kg)", tipo: "numero", valor: (c) => (c.pesoKg === null ? null : Number(c.pesoKg)) },
+        { titulo: "Peso (lb)", tipo: "numero", valor: (c) => (c.pesoKg === null ? null : Math.round(aLibras(Number(c.pesoKg)) * 10) / 10) },
+        { titulo: "Talla (cm)", tipo: "numero", valor: (c) => (c.tallaCm === null ? null : Number(c.tallaCm)) },
+        { titulo: "Masa corporal (IMC)", tipo: "numero", valor: (c) => { const imc = masaCorporal(Number(c.pesoKg), Number(c.tallaCm)); return imc === null ? null : Number(imc); } },
         { titulo: "Notas", valor: (c) => c.notas },
         { titulo: "Promoción", valor: (c) => c.promocion?.nombre },
         { titulo: "Descuento", tipo: "porcentaje", valor: (c) => c.descuento },
@@ -244,7 +267,7 @@ export async function exportarPacientes(exportacion: Exportacion) {
         { titulo: "Precio unitario", tipo: "moneda", valor: (p) => p.precioUnitarioAplicado },
         { titulo: "Subtotal", tipo: "moneda", valor: (p) => Number(p.precioUnitarioAplicado) * p.cantidad },
       ]),
-      crearHoja("Odontograma", "Una fila por cada hallazgo o tratamiento marcado en un diente.", odontograma, [
+      ...(odontologia || odontograma.length > 0 ? [crearHoja("Odontograma", "Una fila por cada hallazgo o tratamiento marcado en un diente.", odontograma, [
         ...columnasConsulta<Hallazgo>(),
         { titulo: "Pieza", tipo: "numero", valor: (h) => h.pieza },
         { titulo: "Diente", valor: (h) => toothName(h.pieza) },
@@ -253,7 +276,7 @@ export async function exportarPacientes(exportacion: Exportacion) {
         { titulo: "Hallazgo o tratamiento", valor: (h) => h.detalle?.treatmentName ?? "Sin detalle" },
         { titulo: "Categoría", valor: (h) => h.detalle?.category },
         { titulo: "Estado", valor: (h) => (h.detalle?.state ? (h.detalle.state === "malo" ? "Mal estado" : "Buen estado") : null) },
-      ]),
+      ])] : []),
     );
     archivos.push(
       ...archivosConsulta.flatMap(({ consultaId, ...archivo }) => {
@@ -338,7 +361,21 @@ export async function exportarPacientes(exportacion: Exportacion) {
 
   if (cobros) hojas.push(...cobros.hojas);
 
+  type Recetado = { receta: (typeof recetas)[number]; medicamento: ReturnType<typeof medicamentoSchema.parse> };
+  const recetados = recetas.flatMap((receta): Recetado[] => medicamentoSchema.array().catch([]).parse(receta.medicamentos).map((medicamento) => ({ receta, medicamento })));
   hojas.push(
+    crearHoja("Recetas", "Una fila por cada medicamento recetado.", recetados, [
+      ...columnasPaciente<Recetado>(refs, (r) => r.receta.pacienteId),
+      { titulo: "Receta", valor: (r) => codigo(r.receta.id) },
+      { titulo: "Fecha", tipo: "fechaHora", valor: (r) => r.receta.fecha },
+      { titulo: "Doctor", valor: (r) => refs.medico(r.receta.medicoId) },
+      { titulo: "Medicamento", valor: (r) => r.medicamento.nombre },
+      { titulo: "Cómo se toma", valor: (r) => r.medicamento.dosis },
+      { titulo: "Durante", valor: (r) => r.medicamento.duracion },
+      { titulo: "Cantidad", valor: (r) => r.medicamento.cantidad },
+      { titulo: "Indicaciones", valor: (r) => r.receta.indicaciones },
+      { titulo: "Estado", valor: (r) => (r.receta.anulada ? "Anulada" : "Vigente") },
+    ]),
     crearHoja("Constancias médicas", "Constancias emitidas y días de reposo.", constancias, [
       ...columnasPaciente<(typeof constancias)[number]>(refs, (c) => c.pacienteId),
       { titulo: "Fecha", tipo: "fechaHora", valor: (c) => c.fechaGeneracion },
@@ -393,6 +430,8 @@ async function cargarClinica(tenantId: string) {
       orderBy: { cita: { fechaHora: "desc" } },
       select: {
         id: true, fechaConsulta: true, diagnostico: true, notas: true, observacionesClinicas: true, piezasTratadas: true,
+        examenFisico: true, presionSistolica: true, presionDiastolica: true, frecuenciaCardiaca: true, frecuenciaRespiratoria: true, temperatura: true,
+        saturacion: true, pesoKg: true, tallaCm: true,
         odontogramaDetalle: true, total: true, descuento: true, financiamientoId: true,
         cita: { select: { pacienteId: true, medicoId: true, fechaHora: true } },
         promocion: { select: { nombre: true } },

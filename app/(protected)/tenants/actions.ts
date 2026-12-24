@@ -3,6 +3,7 @@
 import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
+import { MATERIALES } from "@/lib/accounting/materiales";
 import { requirePermission } from "@/lib/authz";
 import { claveTemporal } from "@/lib/clave-temporal";
 import { resolveCurrencyByCountry } from "@/lib/country-currency";
@@ -52,6 +53,7 @@ export async function crearClinica(input: NuevaClinica): Promise<Resultado<{ id:
             id,
             nombre: datos.nombre,
             slug: datos.slug,
+            odontologia: datos.odontologia,
             plan: paquete.nombre.slice(0, 30),
             paqueteId: paquete.id,
             maxUsuarios: paquete.maxUsuarios,
@@ -140,6 +142,28 @@ export async function guardarPlanClinica(input: PlanClinica): Promise<Resultado<
   }
 }
 
+/** Activa o quita el módulo de odontología. Lo ya guardado no se borra: solo deja de mostrarse. */
+export async function cambiarOdontologia(id: string, activo: boolean): Promise<Resultado> {
+  try {
+    await requirePermission("gestionar_tenants");
+    const odontologia = activo === true;
+    if (!(await prisma.tenant.count({ where: { id } }))) return { success: false, error: "La clínica ya no existe." };
+
+    const [antes, ahora] = odontologia ? [MATERIALES.general, MATERIALES.odontologia] : [MATERIALES.odontologia, MATERIALES.general];
+    // En contabilidad es el mismo tipo de egreso con otro nombre: así conserva sus gastos anteriores.
+    const yaExiste = await prisma.tipoEgreso.count({ where: { tenantId: id, nombre: ahora } });
+    await prisma.$transaction([
+      prisma.tenant.update({ where: { id }, data: { odontologia } }),
+      ...(yaExiste ? [] : [prisma.tipoEgreso.updateMany({ where: { tenantId: id, nombre: antes }, data: { nombre: ahora } })]),
+    ]);
+    actualizarPantallas(id);
+    return { success: true };
+  } catch (error) {
+    console.error("Error al cambiar el módulo de odontología:", error);
+    return { success: false, error: mensajeDeError(error, "No se pudo cambiar. Intenta de nuevo.") };
+  }
+}
+
 /** Desactivar corta el acceso de todas las personas de la clínica en segundos. No borra nada. */
 export async function cambiarEstadoClinica(id: string, activo: boolean): Promise<Resultado> {
   try {
@@ -211,6 +235,7 @@ export async function eliminarClinica(id: string, nombre: string): Promise<Resul
         await tx.seguimiento.deleteMany({ where });
         await tx.planEtapa.deleteMany({ where });
         await tx.constanciaMedica.deleteMany({ where });
+        await tx.receta.deleteMany({ where: { tenantId: id } });
         await tx.consulta.deleteMany({ where });
         await tx.cita.deleteMany({ where });
         await tx.financiamiento.deleteMany({ where });

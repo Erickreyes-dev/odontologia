@@ -2,12 +2,13 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/auth";
 import { getCotizacionesByPaciente } from "@/app/(protected)/cotizaciones/actions";
 import NoAcceso from "@/components/noAccess";
-import { diaEnZona } from "@/lib/fecha-clinica";
-import { prisma } from "@/lib/prisma";
+import { tieneOdontologia } from "@/lib/especialidad";
+import { diaEnZona, edadTexto } from "@/lib/fecha-clinica";
+import { getMembrete, getRecetas } from "@/lib/recetas-datos";
 import { getZonaClinica } from "@/lib/zona-clinica";
 import { getArchivosPaciente, getConstanciasMedicasByPaciente, getPacienteById } from "../../actions";
 import { PerfilPaciente } from "./components/PerfilPaciente";
-import { citasClave, diaGuardado, edadEn, getAlertas, getCitasPerfil, getDineroPerfil, getNombres, getPlanesPerfil } from "./perfil-datos";
+import { citasClave, diaGuardado, getAlertas, getCitasPerfil, getDineroPerfil, getNombres, getPlanesPerfil } from "./perfil-datos";
 import { SECCIONES, type PermisosPerfil } from "./perfil-tipos";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ ver?: string | string[] }> };
@@ -19,7 +20,7 @@ export default async function PacientePerfilPage({ params, searchParams }: Props
 
   const zona = await getZonaClinica();
   const hoy = diaEnZona(new Date(), zona);
-  const [paciente, historia, planes, dinero, alertas, cotizaciones, constancias, archivos, clinica, nombres] = await Promise.all([
+  const [paciente, historia, planes, dinero, alertas, cotizaciones, constancias, archivos, clinica, nombres, recetas, odontologia] = await Promise.all([
     getPacienteById(id),
     getCitasPerfil(id, zona),
     getPlanesPerfil(id, zona),
@@ -28,8 +29,10 @@ export default async function PacientePerfilPage({ params, searchParams }: Props
     getCotizacionesByPaciente(id),
     getConstanciasMedicasByPaciente(id),
     getArchivosPaciente(id),
-    prisma.tenant.findUnique({ where: { id: session.TenantId }, select: { contactoCorreo: true, telefono: true } }),
+    getMembrete(),
     getNombres(id),
+    getRecetas(id, zona),
+    tieneOdontologia(),
   ]);
   if (!paciente || !nombres) redirect("/pacientes");
 
@@ -51,7 +54,7 @@ export default async function PacientePerfilPage({ params, searchParams }: Props
 
   return (
     <PerfilPaciente
-      edad={nacimiento ? edadEn(nacimiento, hoy) : null}
+      edad={nacimiento ? edadTexto(nacimiento, hoy) : null}
       alertas={alertas}
       debe={dinero.debe}
       vencido={dinero.vencido}
@@ -61,7 +64,9 @@ export default async function PacientePerfilPage({ params, searchParams }: Props
       paciente={{ ...paciente, id }}
       nacimiento={nacimiento}
       nombres={nombres}
-      clinica={{ nombre: session.TenantNombre ?? "Clínica", correo: clinica?.contactoCorreo ?? null, telefono: clinica?.telefono ?? null }}
+      clinica={clinica}
+      odontologia={odontologia}
+      recetas={recetas}
       puede={puede}
       citas={historia.citas}
       odontograma={historia.odontograma}

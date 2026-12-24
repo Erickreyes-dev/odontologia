@@ -14,10 +14,20 @@ import { guardarConsultorio, guardarProfesional, guardarServicios } from "./acti
 import { ProfesionalSchema, type ProfesionalDatos } from "./schema";
 
 type Props = {
+  odontologia: boolean;
   hecho: { profesional: string | null; consultorio: string | null; servicios: number };
   sugerido: { nombre: string; apellido: string };
 };
 
+const PROFESIONES_GENERAL = ["Medicina general", "Medicina familiar", "Medicina interna", "Pediatría", "Ginecología"];
+const SERVICIOS_GENERAL: [nombre: string, minutos: number][] = [
+  ["Consulta general", 30],
+  ["Consulta de control", 20],
+  ["Consulta pediátrica", 30],
+  ["Curación", 20],
+  ["Aplicación de inyección", 10],
+  ["Certificado médico", 15],
+];
 const ESPECIALIDADES = ["Odontología general", "Ortodoncia", "Endodoncia", "Periodoncia", "Odontopediatría", "Cirugía maxilofacial", "Rehabilitación oral"];
 const SERVICIOS: [nombre: string, minutos: number][] = [
   ["Consulta y valoración", 30],
@@ -28,19 +38,19 @@ const SERVICIOS: [nombre: string, minutos: number][] = [
   ["Blanqueamiento", 60],
 ];
 
-export function PrimerosPasos({ hecho, sugerido }: Props) {
+export function PrimerosPasos({ odontologia, hecho, sugerido }: Props) {
   const pasos = [
     {
       titulo: "¿Quién atiende a los pacientes?",
       listo: hecho.profesional,
-      formulario: <Profesional sugerido={sugerido} />,
+      formulario: <Profesional sugerido={sugerido} especialidades={odontologia ? ESPECIALIDADES : PROFESIONES_GENERAL} />,
       ruta: "/medicos",
     },
     { titulo: "¿Dónde atiende?", listo: hecho.consultorio, formulario: <Consultorio />, ruta: "/consultorios" },
     {
       titulo: "¿Qué servicios ofrecen?",
       listo: hecho.servicios ? (hecho.servicios === 1 ? "1 servicio" : `${hecho.servicios} servicios`) : null,
-      formulario: <Servicios />,
+      formulario: <Servicios sugeridos={odontologia ? SERVICIOS : SERVICIOS_GENERAL} />,
       ruta: "/servicios",
     },
   ];
@@ -103,9 +113,9 @@ function Guardar({ ocupado, children }: { ocupado: boolean; children: ReactNode 
   );
 }
 
-function Profesional({ sugerido }: { sugerido: Props["sugerido"] }) {
+function Profesional({ sugerido, especialidades }: { sugerido: Props["sugerido"]; especialidades: string[] }) {
   const { ocupado, ejecutar } = useAccion();
-  const [datos, setDatos] = useState<ProfesionalDatos>({ ...sugerido, identidad: "", profesion: ESPECIALIDADES[0], soyYo: true });
+  const [datos, setDatos] = useState<ProfesionalDatos>({ ...sugerido, identidad: "", profesion: especialidades[0], soyYo: true });
   const [errores, setErrores] = useState<Partial<Record<keyof ProfesionalDatos, string>>>({});
   const cambiar = (parte: Partial<ProfesionalDatos>) => {
     setDatos((antes) => ({ ...antes, ...parte }));
@@ -141,7 +151,7 @@ function Profesional({ sugerido }: { sugerido: Props["sugerido"] }) {
         {campo("profesion", "Especialidad", { maxLength: 100, list: "especialidades" })}
       </div>
       <datalist id="especialidades">
-        {ESPECIALIDADES.map((nombre) => (
+        {especialidades.map((nombre) => (
           <option key={nombre} value={nombre} />
         ))}
       </datalist>
@@ -172,10 +182,10 @@ function Consultorio() {
 
 type Fila = { id: number; nombre: string; minutos: number; precio: string; elegido: boolean; propio?: boolean };
 
-function Servicios() {
+function Servicios({ sugeridos }: { sugeridos: [nombre: string, minutos: number][] }) {
   const { ocupado, ejecutar } = useAccion();
-  const siguienteId = useRef(SERVICIOS.length);
-  const [filas, setFilas] = useState<Fila[]>(() => SERVICIOS.map(([nombre, minutos], id) => ({ id, nombre, minutos, precio: "", elegido: id === 0 })));
+  const siguienteId = useRef(sugeridos.length);
+  const [filas, setFilas] = useState<Fila[]>(() => sugeridos.map(([nombre, minutos], id) => ({ id, nombre, minutos, precio: "", elegido: id === 0 })));
   const [error, setError] = useState<string | null>(null);
   const cambiar = (id: number, parte: Partial<Fila>) => {
     setError(null);

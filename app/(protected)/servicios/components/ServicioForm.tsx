@@ -32,7 +32,7 @@ export function ServicioForm({ servicio, profesionales, onCerrar }: { servicio: 
   return (
     <form onSubmit={guardar} noValidate className="flex flex-1 flex-col gap-5">
       <CampoPanel id="servicio-nombre" etiqueta="Nombre" error={errores.nombre?.message}>
-        <Input id="servicio-nombre" className="h-11" aria-invalid={Boolean(errores.nombre)} placeholder="Limpieza dental" {...form.register("nombre")} />
+        <Input id="servicio-nombre" className="h-11" aria-invalid={Boolean(errores.nombre)} placeholder="Consulta de valoración" {...form.register("nombre")} />
       </CampoPanel>
       <div className="grid grid-cols-2 gap-3">
         <CampoPanel id="servicio-precio" etiqueta="Precio" error={errores.precioBase?.message}>

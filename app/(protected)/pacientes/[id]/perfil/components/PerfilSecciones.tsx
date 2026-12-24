@@ -3,8 +3,11 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { PagoRecibido, PorCobrar } from "@/app/(protected)/pagos/cobros-tipos";
-import type { ClinicaRecibo } from "@/app/(protected)/pagos/components/recibo";
+import { FilaReceta } from "@/components/recetas";
 import { textoDia } from "@/lib/fecha-clinica";
+import type { RecetaGuardada } from "@/lib/recetas";
+import type { Membrete } from "@/lib/recetas-datos";
+import { tieneSignos } from "@/lib/signos-vitales";
 import { cn } from "@/lib/utils";
 import type { Paciente } from "../../../schema";
 import type { CitaPerfil, ConstanciaPerfil, FinanciamientoPerfil, PermisosPerfil, PlanPerfil, Seccion as NombreSeccion } from "../perfil-tipos";
@@ -13,7 +16,8 @@ import { Citas } from "./Citas";
 import { Constancias } from "./Constancias";
 import { PacienteOdontogramaResumen, type OdontogramaHistorialEntry } from "./PacienteOdontogramaResumen";
 import { Pagos } from "./Pagos";
-import { ENLACE, Seccion, Vacio } from "./Seccion";
+import { Diagnosticos, HistorialSignos } from "./ResumenClinico";
+import { ENLACE, Lista, Seccion, Vacio } from "./Seccion";
 import { Tratamientos, type CotizacionPerfil } from "./Tratamientos";
 
 type Props = {
@@ -23,7 +27,10 @@ type Props = {
   nacimiento: string | null;
   /** Nombres de lo que el paciente guarda como código. */
   nombres: { seguro: string | null; conocio: string | null; decidio: string | null };
-  clinica: ClinicaRecibo;
+  clinica: Membrete;
+  /** La clínica tiene el módulo de odontología. */
+  odontologia: boolean;
+  recetas: RecetaGuardada[];
   puede: PermisosPerfil;
   citas: CitaPerfil[];
   odontograma: OdontogramaHistorialEntry[];
@@ -37,7 +44,7 @@ type Props = {
   archivos: ArchivoPerfil[];
 };
 
-export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, clinica, puede, citas, odontograma, piezasTratadas, planes, cotizaciones, pendiente, pagos, financiamientos, constancias, archivos }: Props) {
+export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, clinica, odontologia, recetas, puede, citas, odontograma, piezasTratadas, planes, cotizaciones, pendiente, pagos, financiamientos, constancias, archivos }: Props) {
   const [seccion, setSeccion] = useState(inicial);
   const barra = useRef<HTMLElement>(null);
   // En celular no caben todas: la elegida siempre queda a la vista.
@@ -56,8 +63,9 @@ export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, c
     ["citas", "Citas", citas.length],
     ["tratamientos", "Tratamientos", planes.length + cotizaciones.length],
     ["pagos", "Pagos", pagos.length],
-    ["archivos", "Archivos", archivos.length + constancias.length],
+    ["archivos", "Recetas y archivos", recetas.length + archivos.length + constancias.length],
   ];
+  const conPiezas = piezasTratadas.length > 0 || odontograma.length > 0;
   const datos: [string, string | null | undefined][] = [
     ["Nacimiento", nacimiento && textoDia(nacimiento, "d 'de' MMMM yyyy")],
     ["Dirección", paciente.direccion],
@@ -89,13 +97,19 @@ export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, c
       <div className="mt-4">
         {seccion === "resumen" ? (
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-            <Seccion titulo="Odontograma">
-              {piezasTratadas.length > 0 || odontograma.length > 0 ? (
-                <div className="px-5 pb-5"><PacienteOdontogramaResumen treatedTeeth={piezasTratadas} odontogramaDetalle={odontograma} /></div>
-              ) : (
-                <Vacio>Aquí se ven las piezas tratadas. Se llena solo al anotar tratamientos en una consulta.</Vacio>
-              )}
-            </Seccion>
+            <div className="min-w-0 space-y-4">
+              {odontologia || conPiezas ? (
+                <Seccion titulo="Odontograma">
+                  {conPiezas ? (
+                    <div className="px-5 pb-5"><PacienteOdontogramaResumen treatedTeeth={piezasTratadas} odontogramaDetalle={odontograma} /></div>
+                  ) : (
+                    <Vacio>Aquí se ven las piezas tratadas. Se llena solo al anotar tratamientos en una consulta.</Vacio>
+                  )}
+                </Seccion>
+              ) : null}
+              {!odontologia || citas.some((cita) => tieneSignos(cita.consulta?.signos)) ? <HistorialSignos citas={citas} /> : null}
+              {odontologia ? null : <Diagnosticos citas={citas} />}
+            </div>
             <Seccion titulo="Datos" accion={puede.editar ? <Link href={`/pacientes/${paciente.id}/edit`} className={ENLACE}>Editar</Link> : null}>
               <dl className="divide-y border-t">
                 {datos.filter(([, valor]) => valor).map(([nombre, valor]) => (
@@ -113,6 +127,11 @@ export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, c
         {seccion === "pagos" ? <Pagos pacienteId={paciente.id} hoy={hoy} pendiente={pendiente} pagos={pagos} financiamientos={financiamientos} clinica={clinica} puede={puede} /> : null}
         {seccion === "archivos" ? (
           <div className="space-y-4">
+            <Seccion titulo="Recetas">
+              <Lista filas={recetas} vacio="No tiene recetas. Se hacen desde la consulta.">
+                {(receta) => <FilaReceta receta={receta} paciente={{ nombre: `${paciente.nombre} ${paciente.apellido}`, identidad: paciente.identidad, nacimiento }} clinica={clinica} />}
+              </Lista>
+            </Seccion>
             <Archivos pacienteId={paciente.id} archivos={archivos} puedeSubir={puede.constancias} puedeBorrar={puede.editar} />
             <Constancias pacienteId={paciente.id} pacienteNombre={`${paciente.nombre} ${paciente.apellido}`} hoy={hoy} constancias={constancias} clinica={clinica} puedeCrear={puede.constancias} puedeEditar={puede.editar} />
           </div>

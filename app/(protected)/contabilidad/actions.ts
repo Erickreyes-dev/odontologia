@@ -8,6 +8,7 @@ import { MetodoPago, Prisma } from "@/lib/generated/prisma";
 import { tenantWhere, withTenantData } from "@/lib/tenant-query";
 import { getTenantContext } from "@/lib/tenant";
 import { ensureAccountingCatalogs } from "@/lib/accounting/catalogs";
+import { esMateriales } from "@/lib/accounting/materiales";
 import { calcularEstadoResultados } from "@/lib/accounting/estado-resultados";
 import { calcularComision, getPagosPorSincronizar, quitarIngresos, regenerateHonorariosForConsulta, regenerateHonorariosForIngreso, syncIngresoFromPago, totalParaHonorario } from "@/lib/accounting/sync";
 import { bloquearOrden } from "@/lib/cobros";
@@ -371,7 +372,7 @@ async function corregirCostoEquipo(tx: Prisma.TransactionClient, equipoId: strin
 async function prepararEgreso(tx: Prisma.TransactionClient, data: EgresoInput, anterior?: { tipoEgresoId: string; descripcionManual: string | null; productoId: string | null; equipoId: string | null }) {
   const tipo = await validateLaboratorioConsulta(tx, data);
   const tenantId = tipo.tenantId!;
-  const esMaterial = tipo.nombre === "Materiales Odontológicos";
+  const esMaterial = esMateriales(tipo.nombre);
   const esEquipo = tipo.nombre === "Equipos e Instrumentos";
   const servicioId = data.servicioId ?? null;
   let descripcionManual = data.descripcionManual?.trim() || null;
@@ -446,7 +447,7 @@ async function bloquearEgreso(tx: Prisma.TransactionClient, id: string) {
   if (!egreso) throw new Error("Este egreso ya no existe.");
   const tipo = egreso.tipoEgreso.nombre;
   const movimiento: Movimiento = {
-    productoId: tipo === "Materiales Odontológicos" ? egreso.productoId : null,
+    productoId: esMateriales(tipo) ? egreso.productoId : null,
     equipoId: tipo === "Equipos e Instrumentos" ? egreso.equipoId : null,
     cantidad: egreso.cantidad,
   };

@@ -799,8 +799,9 @@ export async function saveExpedienteClinicoPaciente(pacienteId: string, formData
     }
 
     const data: Record<string, string | boolean | null> = {};
-    for (const field of expedienteTextFields) data[field] = optionalText(formData, field);
-    for (const field of expedienteBooleanFields) data[field] = optionalBoolean(formData, field);
+    // Un consultorio general no muestra las preguntas de la boca: lo que no viene en el formulario se deja como estaba.
+    for (const field of expedienteTextFields) if (formData.has(field)) data[field] = optionalText(formData, field);
+    for (const field of expedienteBooleanFields) if (formData.has(field)) data[field] = optionalBoolean(formData, field);
 
     await prisma.expedienteClinicoPaciente.upsert({
         where: { pacienteId: paciente.id },

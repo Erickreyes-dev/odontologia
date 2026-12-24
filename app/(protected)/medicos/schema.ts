@@ -5,6 +5,8 @@ export const MedicoSchema = z.object({
   idEmpleado: z.string().min(1),
   profesionId: z.string().min(1),
   activo: z.boolean(),
+  odontologia: z.boolean().optional(),
+  numeroColegiado: z.string().trim().max(40, "El número de colegiado es muy largo").nullable().optional(),
   createAt: z.date().optional(),
   updateAt: z.date().optional(),
 

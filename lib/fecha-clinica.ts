@@ -1,4 +1,4 @@
-import { addDays, addMonths, differenceInCalendarDays, format, isValid, parseISO } from "date-fns";
+import { addDays, addMonths, differenceInCalendarDays, differenceInMonths, differenceInYears, format, isValid, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 
@@ -21,6 +21,14 @@ export const sumarDias = (dia: string, dias: number) => format(addDays(parseISO(
 export const sumarMeses = (dia: string, meses: number) => format(addMonths(parseISO(dia), meses), "yyyy-MM-dd");
 /** Días que pasaron desde `desde` hasta `hasta`. Negativo si todavía falta. */
 export const diasEntre = (desde: string, hasta: string) => differenceInCalendarDays(parseISO(hasta), parseISO(desde));
+
+/** Edad en un día dado. Antes de los 2 años se dice en meses, y en el primer mes, en días. */
+export function edadTexto(nacimiento: string, dia: string) {
+  const anios = differenceInYears(parseISO(dia), parseISO(nacimiento));
+  const meses = differenceInMonths(parseISO(dia), parseISO(nacimiento));
+  const [cantidad, uno, varios] = anios >= 2 ? [anios, "año", "años"] : meses >= 1 ? [meses, "mes", "meses"] : [Math.max(0, diasEntre(nacimiento, dia)), "día", "días"];
+  return `${cantidad} ${cantidad === 1 ? uno : varios}`;
+}
 
 /** Día en palabras: `textoDia("2026-12-23", "EEEE d 'de' MMMM")` → "miércoles 23 de diciembre". */
 export const textoDia = (dia: string, patron: string) => format(parseISO(dia), patron, { locale: es });

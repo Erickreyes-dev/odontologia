@@ -24,7 +24,7 @@ function layout(title: string, subtitle: string, content: string, clinicLogoBase
       <div style="background:linear-gradient(135deg,#0f172a,#0f766e); padding:28px; color:#fff;">
         <div style="display:flex; align-items:center; gap:10px;">
           ${normalizeLogoForEmail(clinicLogoBase64) ? `<img src="${normalizeLogoForEmail(clinicLogoBase64)}" alt="Logo clínica" style="width:64px; height:64px; border-radius:12px; object-fit:contain; background:#fff; padding:4px;" />` : ""}
-          <p style="margin:0; font-size:12px; letter-spacing:.12em; text-transform:uppercase; opacity:.85;">${tenantName || "Clínica odontológica"}</p>
+          <p style="margin:0; font-size:12px; letter-spacing:.12em; text-transform:uppercase; opacity:.85;">${tenantName || "Tu clínica"}</p>
         </div>
         <h2 style="margin:8px 0 4px; font-size:24px;">${title}</h2>
         <p style="margin:0; font-size:14px; opacity:.9;">${subtitle}</p>
@@ -115,7 +115,7 @@ export function generateCotizacionEmailHtml(params: {
   servicios: string[];
 }) {
   return layout(
-    "Cotización de tratamiento dental",
+    "Cotización de tratamiento",
     `Documento compartido por Dr(a). ${params.medicoNombre}`,
     `<p>Estimado(a) <strong>${params.pacienteNombre}</strong>,</p>
      <p>Hemos preparado su cotización con un enfoque clínico y financiero transparente.</p>

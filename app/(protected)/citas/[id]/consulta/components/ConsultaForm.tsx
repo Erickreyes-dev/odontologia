@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Controller, useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
-import { differenceInYears, format, isToday } from "date-fns";
+import { format, isToday } from "date-fns";
 import { es } from "date-fns/locale";
 import { ArrowLeft, Paperclip, Plus } from "lucide-react";
 
@@ -21,6 +21,9 @@ import { eliminarArchivoConsulta, finalizarConsulta, registrarArchivoConsulta, u
 import { AdjuntosConsulta, subirArchivoConsulta, type ArchivoConsulta } from "./AdjuntosConsulta";
 import { CuentaConsulta, type OrdenActiva } from "./CuentaConsulta";
 import { OdontogramaSelector } from "./OdontogramaSelector";
+import { RecetasConsulta, type DatosRecetas } from "./RecetasConsulta";
+import { SignosVitales, type SignosAnteriores } from "./SignosVitales";
+import { SIGNOS, tieneSignos } from "@/lib/signos-vitales";
 
 /** Largo de la columna `diagnostico`. Con más texto, la base de datos rechaza la consulta completa. */
 const DIAGNOSTICO_MAX = 255;
@@ -79,6 +82,12 @@ export interface ConsultaFormProps {
   orden: OrdenActiva | null;
   /** Quien no puede ver cobros termina la consulta y vuelve a la agenda. */
   puedeCobrar: boolean;
+  /** Se atiende como odontología: con odontograma. Si no, es consulta general. */
+  odontologia: boolean;
+  edad: string | null;
+  signosAnteriores: SignosAnteriores;
+  recetas: DatosRecetas;
+  puedeRecetar: boolean;
 }
 
 /** Una consulta nueva arranca con los servicios de la etapa del plan que está ligada a la cita. */
@@ -91,6 +100,8 @@ function valoresIniciales({ cita, consulta, seguimientos }: Pick<ConsultaFormPro
     diagnostico: consulta?.diagnostico || "",
     notas: consulta?.notas || "",
     observacionesClinicas: consulta?.observacionesClinicas || "",
+    examenFisico: consulta?.examenFisico || "",
+    ...Object.fromEntries(SIGNOS.map((campo) => [campo, consulta?.[campo] ?? null])),
     piezasTratadas: consulta?.piezasTratadas ?? [],
     odontogramaDetalle: consulta?.odontogramaDetalle ?? [],
     servicios:
@@ -125,6 +136,11 @@ export function ConsultaForm({
   archivosConsulta,
   orden,
   puedeCobrar,
+  odontologia,
+  edad,
+  signosAnteriores,
+  recetas,
+  puedeRecetar,
 }: ConsultaFormProps) {
   const router = useRouter();
   const id = useId();
@@ -135,7 +151,9 @@ export function ConsultaForm({
   const [archivos, setArchivos] = useState(archivosConsulta);
   const [pendientes, setPendientes] = useState<File[]>([]);
   const [verObservaciones, setVerObservaciones] = useState(Boolean(consulta?.observacionesClinicas));
-  const [verNotas, setVerNotas] = useState(Boolean(consulta?.notas));
+  const [verNotas, setVerNotas] = useState(!odontologia || Boolean(consulta?.notas));
+  const [verSignos, setVerSignos] = useState(!odontologia || tieneSignos(consulta));
+  const verExamen = !odontologia || Boolean(consulta?.examenFisico);
   const [verFecha, setVerFecha] = useState(false);
 
   const form = useForm<Consulta>({
@@ -256,7 +274,6 @@ export function ConsultaForm({
 
   const { paciente, medico, consultorio } = cita;
   const fechaCita = new Date(cita.fechaHora);
-  const edad = paciente?.fechaNacimiento ? `${differenceInYears(new Date(), new Date(paciente.fechaNacimiento))} años` : null;
   const datosPaciente = [edad, paciente?.genero, paciente?.identidad, paciente?.telefono].filter(Boolean).join(" · ");
   const lugar = [medico?.empleado ? `${medico.empleado.nombre} ${medico.empleado.apellido}` : null, consultorio?.nombre].filter(Boolean).join(", ");
   const ocupado = busy !== null || subiendo;
@@ -303,20 +320,32 @@ export function ConsultaForm({
         className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]"
       >
         <div className="flex min-w-0 flex-col gap-4">
-          <Controller
-            name="piezasTratadas"
-            control={form.control}
-            render={({ field }) => (
-              <OdontogramaSelector
-                value={field.value ?? []}
-                onChange={field.onChange}
-                detailValue={odontogramaDetalle}
-                onDetailChange={(next) => form.setValue("odontogramaDetalle", next, { shouldDirty: true, shouldValidate: true })}
-              />
-            )}
-          />
+          {odontologia ? (
+            <Controller
+              name="piezasTratadas"
+              control={form.control}
+              render={({ field }) => (
+                <OdontogramaSelector
+                  value={field.value ?? []}
+                  onChange={field.onChange}
+                  detailValue={odontogramaDetalle}
+                  onDetailChange={(next) => form.setValue("odontogramaDetalle", next, { shouldDirty: true, shouldValidate: true })}
+                />
+              )}
+            />
+          ) : null}
+
+          {verSignos ? <SignosVitales form={form} anteriores={signosAnteriores} /> : null}
 
           <section className="rounded-xl border bg-background p-4">
+            {verExamen ? (
+              <div className="mb-4">
+                <Label htmlFor={`${id}-examen`} className="text-base font-semibold">
+                  Examen físico
+                </Label>
+                <Textarea id={`${id}-examen`} placeholder="Lo que viste al examinar" className="mt-2 min-h-24 resize-y" {...form.register("examenFisico")} />
+              </div>
+            ) : null}
             <div className="flex items-baseline justify-between gap-3">
               <Label htmlFor={`${id}-diagnostico`} className="text-base font-semibold">
                 Diagnóstico
@@ -345,7 +374,7 @@ export function ConsultaForm({
                 ) : null}
                 {verNotas ? (
                   <div>
-                    <Label htmlFor={`${id}-notas`}>Notas adicionales</Label>
+                    <Label htmlFor={`${id}-notas`}>{odontologia ? "Notas adicionales" : "Tratamiento y notas"}</Label>
                     <Textarea
                       id={`${id}-notas`}
                       placeholder="Recomendaciones, tratamiento, próxima visita"
@@ -358,6 +387,11 @@ export function ConsultaForm({
             ) : null}
 
             <div className="mt-3 flex flex-wrap gap-2">
+              {verSignos ? null : (
+                <Button type="button" variant="outline" onClick={() => setVerSignos(true)}>
+                  <Plus /> Signos vitales
+                </Button>
+              )}
               {verObservaciones ? null : (
                 <Button
                   type="button"
@@ -383,7 +417,7 @@ export function ConsultaForm({
                 </Button>
               )}
               <Button type="button" variant="outline" disabled={ocupado} onClick={() => fileRef.current?.click()}>
-                <Paperclip /> Adjuntar radiografía o archivo
+                <Paperclip /> {odontologia ? "Adjuntar radiografía o archivo" : "Adjuntar examen o archivo"}
               </Button>
               <input
                 ref={fileRef}
@@ -407,6 +441,14 @@ export function ConsultaForm({
               onDelete={eliminarArchivo}
             />
           </section>
+
+          <RecetasConsulta
+            {...recetas}
+            citaId={cita.id}
+            medico={medico?.empleado ? `${medico.empleado.nombre} ${medico.empleado.apellido}` : ""}
+            puedeCrear={puedeRecetar && cita.estado !== "cancelada"}
+            puedeAnular={puedeRecetar}
+          />
         </div>
 
         <CuentaConsulta

@@ -18,7 +18,7 @@ export default async function ConfiguracionInicialPage() {
 
   const [hecho, clinica] = await Promise.all([
     primerosPasos(session.TenantId),
-    prisma.tenant.findUnique({ where: { id: session.TenantId }, select: { contactoNombre: true } }),
+    prisma.tenant.findUnique({ where: { id: session.TenantId }, select: { contactoNombre: true, odontologia: true } }),
   ]);
   // Lo habitual son dos apellidos: con cuatro palabras, dos son nombres. La persona puede corregirlo.
   const palabras = (clinica?.contactoNombre ?? "").trim().split(/\s+/);
@@ -38,7 +38,7 @@ export default async function ConfiguracionInicialPage() {
             </Button>
           </div>
         ) : null}
-        <PrimerosPasos hecho={hecho} sugerido={{ nombre: palabras.slice(0, nombres).join(" "), apellido: palabras.slice(nombres).join(" ") }} />
+        <PrimerosPasos odontologia={clinica?.odontologia ?? true} hecho={hecho} sugerido={{ nombre: palabras.slice(0, nombres).join(" "), apellido: palabras.slice(nombres).join(" ") }} />
       </div>
     </PaginaCatalogo>
   );
