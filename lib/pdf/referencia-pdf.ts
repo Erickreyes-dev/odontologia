@@ -7,16 +7,14 @@ import type { ReferenciaGuardada } from "@/lib/referencias";
 
 export async function crearReferenciaPDF(referencia: ReferenciaGuardada, paciente: PacientePDF, clinica: Membrete) {
   const hoja = await crearHojaMedica(paciente, clinica);
-  hoja.empezar(referencia.urgente ? "Referencia médica: URGENTE" : "Referencia médica", textoDia(referencia.dia, "d 'de' MMMM 'de' yyyy"));
-  hoja.escribir(`Se refiere a: ${referencia.especialidad}`);
-  if (referencia.dirigidaA) hoja.escribir(`Dirigida a: ${referencia.dirigidaA}`);
-  hoja.bajar(6);
-  hoja.reservar(14);
-  hoja.escribir("Motivo de la referencia", { negrita: true, despues: 0.5 });
-  hoja.escribir(referencia.motivo, { despues: 5 });
+  hoja.empezar("Referencia médica", textoDia(referencia.dia, "d 'de' MMMM 'de' yyyy"), {
+    datos: [{ etiqueta: "Se refiere a", valor: referencia.especialidad }, ...(referencia.dirigidaA ? [{ etiqueta: "Dirigida a", valor: referencia.dirigidaA }] : [])],
+    urgente: referencia.urgente,
+  });
+  hoja.seccion("Motivo de la referencia");
+  hoja.escribir(referencia.motivo, { despues: 6 });
   if (referencia.resumen) {
-    hoja.reservar(14);
-    hoja.escribir("Resumen del caso", { negrita: true, despues: 0.5 });
+    hoja.seccion("Resumen del caso");
     for (const parrafo of referencia.resumen.split("\n")) hoja.escribir(parrafo || " ", { despues: 1 });
   }
   hoja.firmar(referencia);
