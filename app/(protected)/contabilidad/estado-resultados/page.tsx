@@ -3,6 +3,8 @@ import { tienePermiso } from "@/lib/authz";
 import { formatMoneyAmount, type TenantCurrencyDisplay } from "@/lib/currency-format";
 import { getEstadoResultados } from "../actions";
 import { getContabilidadCurrency } from "../currency";
+import { diaEnZona } from "@/lib/fecha-clinica";
+import { getZonaClinica } from "@/lib/zona-clinica";
 import { ContabilidadExcelButton } from "../components/contabilidad-excel-button";
 import { MonthYearFilter } from "../components/month-year-filter";
 import { EstadoResultadosPdfButton } from "./components/estado-resultados-pdf-button";
@@ -17,9 +19,9 @@ export default async function EstadoResultadosPage(props: { searchParams: Promis
   if (!(await tienePermiso("ver_contabilidad"))) return <NoAcceso />;
 
   const searchParams = await props.searchParams;
-  const d = new Date();
-  const month = Number(searchParams.month ?? d.getMonth() + 1);
-  const year = Number(searchParams.year ?? d.getFullYear());
+  const [anioHoy, mesHoy] = diaEnZona(new Date(), await getZonaClinica()).split("-");
+  const month = Number(searchParams.month ?? mesHoy);
+  const year = Number(searchParams.year ?? anioHoy);
   const [r, currency] = await Promise.all([getEstadoResultados(year, month), getContabilidadCurrency()]);
   const Row = (props: RowProps) => <MoneyRow {...props} currency={currency} />;
   const RowsByType = ({ items }: { items: Record<string, number> }) => {

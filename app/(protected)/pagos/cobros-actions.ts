@@ -40,7 +40,7 @@ export async function cobrarCuotas(input: z.input<typeof CobrarCuotasSchema>): P
         pacienteId: true,
         planTratamientoId: true,
         cuotasFinanciamiento: { where: { pagada: false }, select: { numero: true, monto: true } },
-        ordenesCobro: { where: { estado: "PENDIENTE" }, select: { monto: true } },
+        ordenesCobro: { where: { estado: "PENDIENTE", esAnticipo: false }, select: { monto: true } },
       },
     });
     if (!financiamiento) return { success: false, error: "No se encontró el financiamiento." };
@@ -156,7 +156,7 @@ export async function getDatosNuevoCobro() {
         pacienteId: true,
         planTratamiento: { select: { nombre: true } },
         cuotasFinanciamiento: { where: { pagada: false }, select: { numero: true, monto: true } },
-        ordenesCobro: { where: { estado: "PENDIENTE" }, select: { monto: true } },
+        ordenesCobro: { where: { estado: "PENDIENTE", esAnticipo: false }, select: { monto: true } },
       },
     }),
   ]);

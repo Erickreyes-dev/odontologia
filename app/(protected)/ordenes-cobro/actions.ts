@@ -39,7 +39,7 @@ export async function createOrdenCobro(
               where: { id: financiamientoId, tenantId, pacienteId, estado: { not: "CANCELADO" } },
               select: {
                 cuotasFinanciamiento: { where: { pagada: false }, select: { numero: true, monto: true } },
-                ordenesCobro: { where: { estado: "PENDIENTE" }, select: { monto: true } },
+                ordenesCobro: { where: { estado: "PENDIENTE", esAnticipo: false }, select: { monto: true } },
               },
             })
           : null,
@@ -116,13 +116,13 @@ function mapOrdenToWithRelations(r: {
   financiamiento?: { id: string } | null;
   consulta?: { id: string } | null;
   seguimiento?: { id: string } | null;
-  pagos?: { monto: unknown; estado: string; esAbono: boolean }[] | null;
+  pagos?: { monto: unknown; estado: string }[] | null;
 }): OrdenCobroWithRelations {
   const monto = Number(r.monto);
   const pagosActivos = r.pagos?.filter((pago) => pago.estado !== "REVERTIDO") ?? [];
-  const montoAbonado = pagosActivos.reduce((total, pago) => total + (pago.esAbono ? Number(pago.monto) : 0), 0);
+  const montoAbonado = pagosActivos.reduce((total, pago) => total + aCentavos(pago.monto), 0) / 100;
   // Una orden pagada o anulada no debe nada.
-  const saldoPendiente = r.estado === "PENDIENTE" ? Math.max(monto - montoAbonado, 0) : 0;
+  const saldoPendiente = r.estado === "PENDIENTE" ? Math.max(aCentavos(monto) - aCentavos(montoAbonado), 0) / 100 : 0;
   return {
     id: r.id,
     pacienteId: r.pacienteId,

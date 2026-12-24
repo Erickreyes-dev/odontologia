@@ -10,13 +10,14 @@ import { getTenantContext } from "@/lib/tenant";
 import { ensureAccountingCatalogs } from "@/lib/accounting/catalogs";
 import { esMateriales } from "@/lib/accounting/materiales";
 import { calcularEstadoResultados } from "@/lib/accounting/estado-resultados";
-import { calcularComision, getPagosPorSincronizar, quitarIngresos, regenerateHonorariosForConsulta, regenerateHonorariosForIngreso, syncIngresoFromPago, totalParaHonorario } from "@/lib/accounting/sync";
-import { bloquearOrden } from "@/lib/cobros";
+import { calcularComision, getHonorariosDesfasados, recalcularHonorarios } from "@/lib/accounting/honorarios";
+import { esDelMes, rangoDelMes } from "@/lib/accounting/mes";
+import { getPagosPorSincronizar, quitarIngresos, syncIngresoFromPago } from "@/lib/accounting/sync";
+import { aCentavos, bloquearOrden } from "@/lib/cobros";
+import { getZonaClinica } from "@/lib/zona-clinica";
 import { mensajeDeError } from "@/lib/mensaje-error";
 import { DescripcionEgresoSchema, type EgresoInput, EgresoSchema, EquipoInstrumentoSchema, EstadoResultadosImpuestoSchema, HonorarioEstadoSchema, HonorarioUpdateSchema, IngresoSchema, TipoEgresoSchema, TipoIngresoSchema } from "./schema";
 
-const startOfMonth = (year: number, month: number) => new Date(year, month - 1, 1);
-const endOfMonth = (year: number, month: number) => new Date(year, month, 0, 23, 59, 59, 999);
 const n = (value: unknown) => Number(value ?? 0);
 
 export async function bootstrapAccountingCatalogs() {
@@ -136,7 +137,6 @@ export async function createIngresoManual(input: unknown) {
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Datos inválidos" };
   const data = parsed.data;
   const ingreso = await prisma.ingreso.create({ data: await withTenantData({ id: randomUUID(), ...data, metodoPago: data.metodoPago as MetodoPago | null, origen: "MANUAL", editable: true }) });
-  await regenerateHonorariosForIngreso(ingreso.id);
   revalidatePath("/contabilidad/ingresos");
   return { ok: true, ingreso };
 }
@@ -147,7 +147,7 @@ export async function updateIngreso(id: string, input: unknown) {
   const existing = await prisma.ingreso.findFirst({ where: await tenantWhere<Prisma.IngresoWhereInput>({ id }) });
   if (!existing) throw new Error("Ingreso no encontrado");
   const ingreso = await prisma.ingreso.update({ where: { id }, data: { ...data, metodoPago: data.metodoPago as MetodoPago | null } });
-  await regenerateHonorariosForIngreso(id);
+  if (ingreso.consultaId) await prisma.$transaction((tx) => recalcularHonorarios(tx, ingreso.tenantId!, { consultaId: ingreso.consultaId }));
   revalidatePath("/contabilidad/ingresos");
   revalidatePath("/contabilidad/honorarios");
   return ingreso;
@@ -183,35 +183,15 @@ export async function createTipoIngreso(input: unknown) {
 
 export async function getHonorarios() {
   await requirePermission("ver_contabilidad", "ver_honorarios");
-  // Actualiza registros creados antes de que el total se obtuviera desde los
-  // detalles de la consulta, sin reemplazar el porcentaje que el usuario haya
-  // ajustado manualmente para un honorario. Los liquidados no se recalculan: ya se pagaron.
-  const honorarios = await prisma.honorarioMedico.findMany({
-    where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ estado: { not: "LIQUIDADO" } }),
-    select: {
-      id: true,
-      servicioId: true,
-      porcentaje: true,
-      totalServicio: true,
-      comision: true,
-      consulta: {
-        select: {
-          detalles: { select: { servicioId: true, precioAplicado: true, cantidad: true } },
-          egresos: { where: { servicioId: { not: null } }, select: { servicioId: true, monto: true } },
-        },
-      },
-    },
-  });
-  const actualizaciones = honorarios.flatMap((honorario) => {
-    if (!honorario.servicioId || !honorario.consulta) return [];
-    const totalServicio = totalParaHonorario(honorario.consulta, honorario.servicioId);
-    const comision = calcularComision(totalServicio, honorario.porcentaje);
-
-    return n(honorario.totalServicio) === totalServicio && n(honorario.comision) === comision
-      ? []
-      : [prisma.honorarioMedico.update({ where: { id: honorario.id }, data: { totalServicio, comision } })];
-  });
-  if (actualizaciones.length) await prisma.$transaction(actualizaciones);
+  // Pone al día los pendientes que no coinciden con lo cobrado, sin cambiar un porcentaje ajustado a mano. Los liquidados ya se pagaron.
+  const { tenantId } = await getTenantContext();
+  for (const de of await getHonorariosDesfasados(tenantId)) {
+    try {
+      await prisma.$transaction((tx) => recalcularHonorarios(tx, tenantId, de));
+    } catch (error) {
+      console.error("Error al recalcular honorarios:", error);
+    }
+  }
 
   return prisma.honorarioMedico.findMany({
     where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>(),
@@ -323,6 +303,9 @@ type Movimiento = { productoId: string | null; equipoId: string | null; cantidad
 async function moverInventario(tx: Prisma.TransactionClient, antes: Movimiento | null, ahora: Movimiento | null) {
   const productos = new Map<string, number>();
   const equipos = new Map<string, number>();
+  if (ahora?.productoId && !Number.isInteger(n(ahora.cantidad))) {
+    throw new Error("El inventario se lleva en unidades enteras. Escribe la cantidad sin decimales.");
+  }
   for (const [movimiento, signo] of [[antes, -1], [ahora, 1]] as const) {
     if (!movimiento) continue;
     const { productoId, equipoId } = movimiento;
@@ -356,16 +339,13 @@ async function moverInventario(tx: Prisma.TransactionClient, antes: Movimiento |
   }
 }
 
-/** El costo de un equipo es el de su última compra. Si ese costo venía del gasto que cambió, se toma el de la compra más reciente que quede. */
-async function corregirCostoEquipo(tx: Prisma.TransactionClient, equipoId: string, montoAnterior: unknown) {
+/** El costo total de un equipo es la suma de sus compras: aquí se suma lo nuevo y se quita lo que dejó de contar. */
+async function sumarCostoEquipo(tx: Prisma.TransactionClient, equipoId: string | null, diferencia: number) {
+  if (!equipoId || !diferencia) return;
   const equipo = await tx.equipoInstrumento.findFirst({ where: await tenantWhere<Prisma.EquipoInstrumentoWhereInput>({ id: equipoId }) });
-  if (!equipo?.costoTotal || n(equipo.costoTotal) !== n(montoAnterior)) return;
-  const ultima = await tx.egreso.findFirst({
-    where: await tenantWhere<Prisma.EgresoWhereInput>({ equipoId }),
-    orderBy: [{ fecha: "desc" }, { createAt: "desc" }],
-    select: { monto: true },
-  });
-  await tx.equipoInstrumento.update({ where: { id: equipoId }, data: { costoTotal: ultima?.monto ?? null } });
+  if (!equipo) return;
+  const costoTotal = Math.max(aCentavos(equipo.costoTotal ?? 0) + Math.round(diferencia * 100), 0) / 100;
+  await tx.equipoInstrumento.update({ where: { id: equipoId }, data: { costoTotal } });
 }
 
 /** Datos listos para guardar. Si se escribió una descripción nueva, la crea, con su producto o equipo cuando corresponde. */
@@ -468,8 +448,8 @@ export async function createEgreso(input: unknown): Promise<{ ok: boolean; messa
       const datos = await prepararEgreso(tx, parsed.data);
       await moverInventario(tx, null, datos);
       await tx.egreso.create({ data: await withTenantData({ id: randomUUID(), ...datos }) });
-      if (datos.equipoId) await tx.equipoInstrumento.update({ where: { id: datos.equipoId }, data: { costoTotal: datos.monto } });
-      if (datos.consultaId) await regenerateHonorariosForConsulta(datos.consultaId, tx);
+      await sumarCostoEquipo(tx, datos.equipoId, n(datos.monto));
+      if (datos.consultaId) await recalcularHonorarios(tx, (await getTenantContext()).tenantId, { consultaId: datos.consultaId });
     });
   } catch (error) {
     console.error("Error al crear egreso:", error);
@@ -490,9 +470,12 @@ export async function updateEgreso(id: string, input: unknown): Promise<{ ok: bo
       const datos = await prepararEgreso(tx, parsed.data, anterior);
       await moverInventario(tx, movimiento, datos);
       await tx.egreso.update({ where: { id }, data: datos });
-      if (movimiento.equipoId) await corregirCostoEquipo(tx, movimiento.equipoId, anterior.monto);
-      if (datos.equipoId && datos.equipoId !== movimiento.equipoId) await tx.equipoInstrumento.update({ where: { id: datos.equipoId }, data: { costoTotal: datos.monto } });
-      for (const consultaId of new Set([anterior.consultaId, datos.consultaId])) if (consultaId) await regenerateHonorariosForConsulta(consultaId, tx);
+      if (movimiento.equipoId === datos.equipoId) await sumarCostoEquipo(tx, datos.equipoId, n(datos.monto) - n(anterior.monto));
+      else {
+        await sumarCostoEquipo(tx, movimiento.equipoId, -n(anterior.monto));
+        await sumarCostoEquipo(tx, datos.equipoId, n(datos.monto));
+      }
+      for (const consultaId of new Set([anterior.consultaId, datos.consultaId])) if (consultaId) await recalcularHonorarios(tx, anterior.tenantId!, { consultaId });
     });
   } catch (error) {
     console.error(`Error al actualizar egreso ${id}:`, error);
@@ -510,8 +493,8 @@ export async function deleteEgreso(id: string): Promise<{ ok: boolean; message?:
       if (egreso.esAutomatico) throw new Error("Los egresos automáticos se quitan desde su origen.");
       await moverInventario(tx, movimiento, null);
       await tx.egreso.delete({ where: { id } });
-      if (movimiento.equipoId) await corregirCostoEquipo(tx, movimiento.equipoId, egreso.monto);
-      if (egreso.consultaId) await regenerateHonorariosForConsulta(egreso.consultaId, tx);
+      await sumarCostoEquipo(tx, movimiento.equipoId, -n(egreso.monto));
+      if (egreso.consultaId) await recalcularHonorarios(tx, egreso.tenantId!, { consultaId: egreso.consultaId });
     });
   } catch (error) {
     console.error(`Error al eliminar egreso ${id}:`, error);
@@ -588,10 +571,11 @@ export async function updateEstadoResultadosImpuesto(input: unknown) {
 
 export async function getEstadoResultados(year: number, month: number) {
   await requirePermission("ver_contabilidad", "ver_estado_resultados", "ver_dashboard_financiero");
-  const from = startOfMonth(year, month);
-  const to = endOfMonth(year, month);
+  const rango = rangoDelMes(year, month);
   const { tenantId } = await getTenantContext();
-  const [tenant, ingresos, egresos, honorarios, pacientesAtendidos] = await Promise.all([
+  const zona = await getZonaClinica();
+  const delMes = (fecha: Date | null | undefined) => Boolean(fecha && esDelMes(fecha, year, month, zona));
+  const [tenant, ingresos, egresos, honorarios, consultas] = await Promise.all([
     prisma.tenant.findUnique({
       where: { id: tenantId },
       select: {
@@ -600,24 +584,34 @@ export async function getEstadoResultados(year: number, month: number) {
         estadoResultadosImpuestoTasa: true,
       },
     }),
-    prisma.ingreso.findMany({ where: await tenantWhere<Prisma.IngresoWhereInput>({ fecha: { gte: from, lte: to } }), include: { tipoIngreso: true } }),
+    prisma.ingreso.findMany({ where: await tenantWhere<Prisma.IngresoWhereInput>({ fecha: rango }), include: { tipoIngreso: true } }),
     prisma.egreso.findMany({
       where: await tenantWhere<Prisma.EgresoWhereInput>({
-        fecha: { gte: from, lte: to },
+        fecha: rango,
         OR: [{ referenciaTipo: null }, { referenciaTipo: { not: "HONORARIO" } }],
       }),
       include: { tipoEgreso: true },
     }),
     prisma.honorarioMedico.findMany({
-      where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ estado: "LIQUIDADO", ingreso: { pago: { fechaPago: { gte: from, lte: to } } } }),
-      select: { comision: true },
+      where: await tenantWhere<Prisma.HonorarioMedicoWhereInput>({ estado: "LIQUIDADO", ingreso: { pago: { fechaPago: rango } } }),
+      select: { comision: true, ingreso: { select: { pago: { select: { fechaPago: true } } } } },
     }),
-    prisma.consulta.count({ where: await tenantWhere<Prisma.ConsultaWhereInput>({ fechaConsulta: { gte: from, lte: to } }) }),
+    prisma.consulta.findMany({ where: await tenantWhere<Prisma.ConsultaWhereInput>({ fechaConsulta: rango }), select: { fechaConsulta: true } }),
   ]);
   const impuestoConfiguracion = {
     activo: tenant?.estadoResultadosImpuestoActivo ?? false,
     nombre: tenant?.estadoResultadosImpuestoNombre ?? "Impuesto ISV",
     tasa: n(tenant?.estadoResultadosImpuestoTasa ?? 15),
   };
-  return { month, year, ...calcularEstadoResultados({ ingresos, egresos, honorarios, pacientesAtendidos, impuestoConfiguracion }) };
+  return {
+    month,
+    year,
+    ...calcularEstadoResultados({
+      ingresos: ingresos.filter((i) => delMes(i.fecha)),
+      egresos: egresos.filter((e) => delMes(e.fecha)),
+      honorarios: honorarios.filter((h) => delMes(h.ingreso.pago?.fechaPago)),
+      pacientesAtendidos: consultas.filter((c) => delMes(c.fechaConsulta)).length,
+      impuestoConfiguracion,
+    }),
+  };
 }

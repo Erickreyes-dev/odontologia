@@ -7,7 +7,8 @@ import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import type * as z from "zod";
 import { Consulta, ConsultaSchema } from "./schema";
-import { bloquearFinanciamiento, cuotasSinOrden } from "@/lib/cobros";
+import { recalcularHonorarios } from "@/lib/accounting/honorarios";
+import { aCentavos, bloquearFinanciamiento, cuotasSinOrden } from "@/lib/cobros";
 import { diaEnZona, sumarMeses } from "@/lib/fecha-clinica";
 import { mensajeDeError } from "@/lib/mensaje-error";
 import { promocionVigente } from "@/lib/promociones";
@@ -377,6 +378,8 @@ async function guardarConsultaEnTx(tx: Prisma.TransactionClient, datos: DatosCon
   if (datos.control !== undefined) await guardarControl(tx, tenantId, cita, datos.control);
 
   await ajustarStockProductosConsulta(tx, tenantId, consultaId, previa?.productos ?? [], productos);
+  // Los honorarios dependen de los servicios, y una consulta nueva puede cubrirse con cuotas ya pagadas.
+  if (previa || campos.financiamientoId) await recalcularHonorarios(tx, tenantId, { consultaId, financiamientoId: campos.financiamientoId });
   if (!previa || finalizar) await tx.cita.update({ where: { id: cita.id }, data: { estado: "atendida" } });
 
   const planTratamientoId = campos.seguimientoId ? await completarSeguimiento(tx, tenantId, campos.seguimientoId, cita, finalizar) : null;
@@ -484,15 +487,23 @@ export async function finalizarConsulta(
       if (financiamientoId) {
         const [cuotas, ordenes] = await Promise.all([
           tx.cuotaFinanciamiento.findMany({ where: { financiamientoId, tenantId, pagada: false }, select: { numero: true, monto: true } }),
-          tx.ordenDeCobro.findMany({ where: { financiamientoId, tenantId, estado: "PENDIENTE" }, select: { monto: true } }),
+          tx.ordenDeCobro.findMany({ where: { financiamientoId, tenantId, estado: "PENDIENTE", esAnticipo: false }, select: { monto: true } }),
         ]);
         if (!cuotas.length) throw new Error("El financiamiento no tiene cuotas pendientes");
         const [cuota] = cuotasSinOrden(cuotas, ordenes);
         if (!cuota) throw new Error("Las cuotas pendientes de este financiamiento ya tienen una orden de cobro. Búscala en Cobros.");
         monto = Number(cuota.monto);
         concepto = `${referencia} - Cuota ${cuota.numero}`;
-      } else if (monto <= 0) {
-        throw new Error("Debe registrar servicios con monto válido");
+      } else {
+        if (monto <= 0) throw new Error("Debe registrar servicios con monto válido");
+        // Si la consulta ya tiene órdenes, la nueva cobra solo lo que se agregó después.
+        const previas = await tx.ordenDeCobro.findMany({ where: { consultaId: guardada.consultaId, tenantId, financiamientoId: null, estado: { not: "ANULADA" } }, select: { monto: true } });
+        const ordenado = previas.reduce((total, orden) => total + aCentavos(orden.monto), 0);
+        if (ordenado > 0) {
+          monto = (aCentavos(guardada.total) - ordenado) / 100;
+          if (monto <= 0) throw new Error("Esta consulta ya tiene orden de cobro por todo su total. Agrega un servicio nuevo, o anula la orden anterior para cobrarla de nuevo.");
+          concepto = `${referencia} - Servicios agregados`;
+        }
       }
 
       const orden = await tx.ordenDeCobro.create({
@@ -702,15 +713,17 @@ export async function getSignosAnteriores(pacienteId: string, citaId: string, an
 }
 
 /** Orden de cobro vigente de una consulta. Las anuladas no cuentan: después de anular se puede volver a cobrar. */
-export async function getOrdenActivaConsulta(consultaId: string): Promise<{ id: string; monto: number; estado: "PENDIENTE" | "PAGADA" } | null> {
+export async function getOrdenActivaConsulta(consultaId: string): Promise<{ id: string; monto: number; estado: "PENDIENTE" | "PAGADA"; ordenado: number } | null> {
   await requirePermission("ver_citas");
-  const orden = await prisma.ordenDeCobro.findFirst({
+  const ordenes = await prisma.ordenDeCobro.findMany({
     where: await tenantWhere<Prisma.OrdenDeCobroWhereInput>({ consultaId, estado: { in: ["PENDIENTE", "PAGADA"] } }),
-    select: { id: true, monto: true, estado: true },
+    select: { id: true, monto: true, estado: true, financiamientoId: true },
     orderBy: { fechaEmision: "desc" },
   });
+  const [orden] = ordenes;
   if (!orden) return null;
-  return { id: orden.id, monto: Number(orden.monto), estado: orden.estado === "PAGADA" ? "PAGADA" : "PENDIENTE" };
+  const ordenado = ordenes.reduce((total, { monto, financiamientoId }) => total + (financiamientoId ? 0 : aCentavos(monto)), 0) / 100;
+  return { id: orden.id, monto: Number(orden.monto), estado: orden.estado === "PAGADA" ? "PAGADA" : "PENDIENTE", ordenado };
 }
 
 export async function getArchivosConsulta(consultaId: string) {

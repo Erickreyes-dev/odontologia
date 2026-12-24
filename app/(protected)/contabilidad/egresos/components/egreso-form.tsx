@@ -36,11 +36,14 @@ type InitialData = {
 export function EgresoForm({
   catalogs,
   initialData,
+  hoy,
   submitLabel = "Agregar",
   action = createEgreso,
 }: {
   catalogs: Catalogs;
   initialData?: InitialData;
+  /** Día de hoy en la clínica, para un egreso nuevo. */
+  hoy?: string;
   submitLabel?: string;
   action?: (payload: unknown) => Promise<{ ok: boolean; message?: string }>;
 }) {
@@ -121,10 +124,10 @@ export function EgresoForm({
         </select>
       ) : null}
       <input name="descripcionManual" value={manual} onChange={(e) => setManual(e.target.value)} placeholder={isSpecial ? "O agregar nueva descripción" : "Descripción"} className="rounded-md border p-2" />
-      <input name="cantidad" required type="number" min="0.01" step="0.01" defaultValue={initialData?.cantidad ?? "1"} className="rounded-md border p-2" />
+      <input name="cantidad" required type="number" min={esMateriales(tipo?.nombre) ? "1" : "0.01"} step={esMateriales(tipo?.nombre) ? "1" : "0.01"} aria-label="Cantidad" defaultValue={initialData?.cantidad ?? "1"} className="rounded-md border p-2" />
       <select name="metodoPago" required className="rounded-md border p-2" defaultValue={initialData?.metodoPago ?? ""}><option value="">Método</option><option value="EFECTIVO">Efectivo</option><option value="TARJETA">Tarjeta</option><option value="TRANSFERENCIA">Transferencia</option><option value="SEGURO">Seguro</option><option value="OTRO">Otro</option></select>
       <input name="monto" required type="number" min="0.01" step="0.01" placeholder="Monto" className="rounded-md border p-2" defaultValue={initialData?.monto ?? ""} />
-      <input name="fecha" required type="date" className="rounded-md border p-2" defaultValue={initialData?.fecha ?? new Date().toISOString().slice(0, 10)} />
+      <input name="fecha" required type="date" className="rounded-md border p-2" defaultValue={initialData?.fecha ?? hoy} />
       <input name="comentario" placeholder="Comentario" className="rounded-md border p-2" defaultValue={initialData?.comentario ?? ""} />
       <Button disabled={isPending}>{isPending ? "Guardando..." : submitLabel}</Button>
       {error ? <p className="md:col-span-4 xl:col-span-8 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-sm text-destructive">{error}</p> : null}

@@ -15,6 +15,7 @@ import { formatMoneyAmount } from "@/lib/currency-format";
 import { textoDia } from "@/lib/fecha-clinica";
 import { hayListaAbierta } from "@/lib/utils";
 import { createFinanciamiento } from "../actions";
+import { METODOS_PAGO } from "../schema";
 import { useDatosCobro } from "./use-datos-cobro";
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void; pacienteId?: string; hoy: string; onSuccess: () => void };
@@ -40,6 +41,8 @@ function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", hoy, onSuc
   const [planId, setPlanId] = useState("");
   const [cotizacionId, setCotizacionId] = useState("");
   const [campos, setCampos] = useState({ monto: "", anticipo: "", cuotas: "3", interes: "" });
+  const [metodo, setMetodo] = useState("");
+  const [referencia, setReferencia] = useState("");
   const [inicio, setInicio] = useState(hoy);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +70,7 @@ function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", hoy, onSuc
     if (!pacienteId) return setError("Elige al paciente.");
     if (monto <= 0) return setError("Escribe el monto total.");
     if (anticipo < 0 || anticipo >= monto) return setError("El anticipo debe ser menor que el monto total.");
+    if (anticipo > 0 && !metodo) return setError("Elige cómo pagó el anticipo.");
     if (cuotas < 1) return setError("Escribe en cuántas cuotas se paga.");
     if (interes < 0) return setError("El interés no puede ser negativo.");
     if (!inicio) return setError("Elige la fecha de inicio.");
@@ -80,6 +84,8 @@ function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", hoy, onSuc
         cotizacionId: cotizacionId || null,
         montoTotal: monto,
         anticipo,
+        anticipoMetodo: anticipo > 0 ? (metodo as (typeof METODOS_PAGO)[number]["value"] | "YA_REGISTRADO") : null,
+        anticipoReferencia: anticipo > 0 && metodo !== "YA_REGISTRADO" ? referencia.trim() || null : null,
         cuotas,
         interes,
         // A mediodía, para que la zona horaria no la mueva al día anterior.
@@ -176,6 +182,24 @@ function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", hoy, onSuc
           <Label htmlFor="financiamiento-interes">Interés (%)</Label>
           <Input step="0.01" inputMode="decimal" placeholder="0" {...campo("interes")} />
         </div>
+        {anticipo > 0 ? (
+          <>
+            <div className="space-y-1.5">
+              <Label htmlFor="financiamiento-metodo">¿Cómo pagó el anticipo?</Label>
+              <NativeSelect id="financiamiento-metodo" value={metodo} onChange={(event) => setMetodo(event.target.value)}>
+                <option value="">Elige una opción</option>
+                {METODOS_PAGO.map(({ value, label }) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+                <option value="YA_REGISTRADO">Ya está en otro cobro</option>
+              </NativeSelect>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="financiamiento-referencia">Referencia (opcional)</Label>
+              <Input id="financiamiento-referencia" maxLength={100} disabled={metodo === "YA_REGISTRADO"} value={referencia} onChange={(event) => setReferencia(event.target.value)} className="h-11" />
+            </div>
+          </>
+        ) : null}
         <div className="col-span-2 space-y-1.5">
           <Label htmlFor="financiamiento-inicio">Fecha de inicio</Label>
           <Input id="financiamiento-inicio" type="date" value={inicio} onChange={(event) => setInicio(event.target.value)} className="h-11" />
@@ -185,7 +209,7 @@ function Formulario({ onOpenChange, pacienteId: pacienteInicial = "", hoy, onSuc
       {cuota > 0 && inicio ? (
         <p className="rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-900">
           {cuotas === 1 ? "1 cuota" : `${cuotas} cuotas`} de <strong className="font-semibold"><Money value={cuota} /></strong>. La primera vence un mes después del {textoDia(inicio, "d 'de' MMMM")}.
-          {anticipo > 0 ? " El anticipo se resta del total, pero no se registra como pago." : null}
+          {anticipo > 0 && metodo ? (metodo === "YA_REGISTRADO" ? " El anticipo se resta del total y no se cobra otra vez." : " El anticipo se registra hoy como pago, con su recibo.") : null}
         </p>
       ) : null}
 

@@ -46,7 +46,7 @@ export async function getPorCobrar(zona: string, pacienteId?: string): Promise<P
         pacienteId: true,
         ...conConcepto,
         paciente: { select: { nombre: true, apellido: true } },
-        pagos: { where: { esAbono: true, estado: { not: "REVERTIDO" } }, select: { monto: true } },
+        pagos: { where: { estado: { not: "REVERTIDO" } }, select: { monto: true } },
       },
     }),
     prisma.financiamiento.findMany({
@@ -61,7 +61,7 @@ export async function getPorCobrar(zona: string, pacienteId?: string): Promise<P
         paciente: { select: { nombre: true, apellido: true } },
         planTratamiento: { select: { nombre: true } },
         cuotasFinanciamiento: { where: { pagada: false }, select: { id: true, numero: true, monto: true, fechaVencimiento: true } },
-        ordenesCobro: { where: { estado: "PENDIENTE" }, select: { monto: true } },
+        ordenesCobro: { where: { estado: "PENDIENTE", esAnticipo: false }, select: { monto: true } },
       },
     }),
   ]);

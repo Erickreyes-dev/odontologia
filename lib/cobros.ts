@@ -75,7 +75,7 @@ export async function contarPorCobrar(tenantId: string) {
       where: { tenantId, estado: { not: "CANCELADO" }, cuotasFinanciamiento: { some: { pagada: false } } },
       select: {
         cuotasFinanciamiento: { where: { pagada: false }, select: { numero: true, monto: true } },
-        ordenesCobro: { where: { estado: "PENDIENTE" }, select: { monto: true } },
+        ordenesCobro: { where: { estado: "PENDIENTE", esAnticipo: false }, select: { monto: true } },
       },
     }),
   ]);

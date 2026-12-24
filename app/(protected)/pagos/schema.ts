@@ -38,7 +38,6 @@ export const CreatePagoSchema = z.object({
   comentario: z.string().max(255).optional().nullable(),
   esAbono: z.boolean(),
   ordenCobroId: z.string().min(1, "La orden de cobro es requerida"),
-  cuotaId: z.string().optional().nullable(),
 });
 
 export const UpdatePagoFechaSchema = z.object({
@@ -54,7 +53,10 @@ export const CreateFinanciamientoSchema = z.object({
   montoTotal: z.number().min(0.01, "El monto total debe ser mayor a 0"),
   anticipo: z.number().min(0, "El anticipo debe ser mayor o igual a 0"),
   cuotas: z.number().int().min(1, "Debe haber al menos 1 cuota"),
-  interes: z.number(),
+  interes: z.number().min(0, "El interés no puede ser negativo").max(999.99, "Revisa el interés: es demasiado alto"),
+  /** Cómo se pagó el anticipo. YA_REGISTRADO: se cobró por aparte y no se registra otra vez. */
+  anticipoMetodo: z.enum(["EFECTIVO", "TARJETA", "TRANSFERENCIA", "SEGURO", "OTRO", "YA_REGISTRADO"]).optional().nullable(),
+  anticipoReferencia: z.string().max(100).optional().nullable(),
   fechaInicio: z.date({
     required_error: "La fecha de inicio es requerida",
     invalid_type_error: "La fecha debe ser válida",

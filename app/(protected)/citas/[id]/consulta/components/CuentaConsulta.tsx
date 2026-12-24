@@ -22,7 +22,7 @@ import type { Consulta } from "../schema";
 import { BuscarPopover } from "@/components/buscar-popover";
 import type { ConsultaFormProps } from "./ConsultaForm";
 
-export type OrdenActiva = { id: string; monto: number; estado: "PENDIENTE" | "PAGADA" };
+export type OrdenActiva = { id: string; monto: number; estado: "PENDIENTE" | "PAGADA"; /** Lo que ya está en órdenes de esta consulta, sin contar cuotas. */ ordenado: number };
 
 const NINGUNO = "none";
 
@@ -247,6 +247,8 @@ export function CuentaConsulta({
   );
 
   const finalizarPrimero = !orden || otraOrden;
+  // Una orden nueva cobra solo lo que se agregó después de la anterior. Con financiamiento cobra la cuota.
+  const porCobrar = financiamientoId ? total : Math.round((total - (orden?.ordenado ?? 0)) * 100) / 100;
   // Al finalizar, la orden aparece mientras los archivos aún se suben: el botón visible debe decir que sigue trabajando.
   const guardando = busy === "guardar" || (busy !== null && !finalizarPrimero);
 
@@ -547,13 +549,17 @@ export function CuentaConsulta({
               <Button
                 type="button"
                 onClick={onFinalizar}
-                disabled={busy !== null || total <= 0}
+                disabled={busy !== null || porCobrar <= 0}
                 className="h-12 w-full whitespace-normal bg-cyan-700 text-[15px] font-semibold text-white hover:bg-cyan-800 focus-visible:ring-2 focus-visible:ring-cyan-600 focus-visible:ring-offset-2 dark:bg-cyan-400 dark:text-slate-950 dark:hover:bg-cyan-300"
               >
                 {busy === "finalizar" ? <Loader2 className="animate-spin" /> : null}
                 {busy === "finalizar" ? "Finalizando..." : otraOrden ? "Crear otra orden de cobro" : puedeCobrar ? "Finalizar y cobrar" : "Finalizar y enviar a cobro"}
               </Button>
-              {total <= 0 ? <p className="text-center text-[13px] text-muted-foreground">Agrega un servicio para poder cobrar.</p> : null}
+              {porCobrar <= 0 ? (
+                <p className="text-center text-[13px] text-muted-foreground">{total > 0 ? "Todo ya está en una orden de cobro. Agrega un servicio para cobrarlo aparte." : "Agrega un servicio para poder cobrar."}</p>
+              ) : orden && !financiamientoId ? (
+                <p className="text-center text-[13px] text-muted-foreground">La nueva orden será por <Money value={porCobrar} />, lo que falta cobrar.</p>
+              ) : null}
             </>
           ) : null}
           <Button

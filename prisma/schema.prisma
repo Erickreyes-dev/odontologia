@@ -1199,6 +1199,8 @@ model OrdenDeCobro {
   seguimientoId     String?          @db.VarChar(36)
   monto             Decimal          @db.Decimal(10, 2)
   concepto          String           @db.VarChar(255)
+  /// Cobro del anticipo de un financiamiento. No se aplica a sus cuotas.
+  esAnticipo        Boolean          @default(false)
   estado            OrdenCobroEstado @default(PENDIENTE)
   fechaEmision      DateTime         @default(now()) @db.DateTime(6)
   fechaPago         DateTime?        @db.DateTime(6)

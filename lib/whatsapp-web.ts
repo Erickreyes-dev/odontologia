@@ -186,7 +186,7 @@ async function redactar(tipo: TipoMensajeWhatsapp, id: string, ctx: Contexto): P
     case "orden_cobro": {
       const orden = await prisma.ordenDeCobro.findFirst({
         where,
-        include: { paciente: seleccionPaciente, pagos: { where: { esAbono: true, estado: { not: "REVERTIDO" } }, select: { monto: true } } },
+        include: { paciente: seleccionPaciente, pagos: { where: { estado: { not: "REVERTIDO" } }, select: { monto: true } } },
       });
       if (!orden) throw new MensajeWhatsappError("No se encontró la orden de cobro.");
       if (orden.estado !== "PENDIENTE") throw new MensajeWhatsappError("Esta orden de cobro ya no está pendiente.");

@@ -1,13 +1,11 @@
 import "server-only";
 
 import { calcularEstadoResultados } from "@/lib/accounting/estado-resultados";
+import { mesContable as mesEnZona } from "@/lib/accounting/mes";
 import { prisma } from "@/lib/prisma";
 import { crearHoja, type Hoja, type Resumen } from "@/lib/excel/libro";
 import { cargarCobros } from "./cobros";
 import { cargarReferencias, codigo, columnasPaciente, legible, terminarLibro, type Exportacion } from "./comun";
-
-/** Mes en que las pantallas de Contabilidad cuentan un movimiento: usan la hora del servidor, igual que aquí. */
-const mesContable = (fecha: Date) => new Date(Date.UTC(fecha.getFullYear(), fecha.getMonth(), 1));
 
 const suma = <T>(filas: T[], valor: (fila: T) => unknown) => filas.reduce((total, fila) => total + Number(valor(fila)), 0);
 
@@ -15,6 +13,8 @@ export async function exportarContabilidad(exportacion: Exportacion) {
   const { tenantId, puede, impuesto } = exportacion;
   const refs = await cargarReferencias(tenantId);
   const omitidas: string[] = [];
+  /** Mes en que las pantallas de Contabilidad cuentan un movimiento, según la zona de la clínica. */
+  const mesContable = (fecha: Date) => mesEnZona(fecha, exportacion.formato.zonaHoraria);
   /** Cada parte respeta su permiso propio, además del permiso del módulo que ya comprobó la ruta. */
   const permitido = (permiso: string, contenido: string) => {
     if (puede(permiso)) return true;
@@ -299,9 +299,9 @@ export async function exportarContabilidad(exportacion: Exportacion) {
     datos,
     omitidas,
     notas: [
-      "Mes contable es el mes en que el movimiento cuenta en el estado de resultados. Un cobro hecho la última noche del mes puede contar en el mes siguiente, igual que en la pantalla.",
+      "Mes contable es el mes en que el movimiento cuenta en el estado de resultados.",
       "Un honorario liquidado cuenta en el mes del pago del paciente. Su egreso automático no se suma otra vez, por eso el total de egresos no coincide con los gastos del estado de resultados.",
-      "Los abonos no pasan a ingresos hasta completar la orden: por eso los pagos recibidos pueden ser mayores que los ingresos.",
+      "Cada abono cuenta como ingreso el día en que se recibió. El honorario del doctor se calcula sobre lo que el paciente ya pagó.",
       "Las facturas de la suscripción a Medisoft son informativas y no se suman en ningún total.",
       "Los códigos como #1a2b3c4d unen una hoja con otra, por ejemplo una cuota con su financiamiento.",
     ],

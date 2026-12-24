@@ -6,7 +6,7 @@ import { createIngresoManual } from "../../actions";
 
 type TipoIngreso = { id: string; nombre: string };
 
-export function IngresoForm({ tiposIngreso, initialData, submitLabel = "Agregar", action = createIngresoManual }: { tiposIngreso: TipoIngreso[]; initialData?: { tipoIngresoId:string; fecha:string; concepto:string; monto:number; metodoPago:string; comentario:string }; submitLabel?: string; action?: (payload: unknown) => Promise<{ ok: boolean; message?: string }> }) {
+export function IngresoForm({ tiposIngreso, initialData, hoy, submitLabel = "Agregar", action = createIngresoManual }: { tiposIngreso: TipoIngreso[]; initialData?: { tipoIngresoId:string; fecha:string; concepto:string; monto:number; metodoPago:string; comentario:string }; hoy?: string; submitLabel?: string; action?: (payload: unknown) => Promise<{ ok: boolean; message?: string }> }) {
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -36,7 +36,7 @@ export function IngresoForm({ tiposIngreso, initialData, submitLabel = "Agregar"
         <option value="">Tipo de ingreso</option>
         {tiposIngreso.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
       </select>
-      <input name="fecha" type="date" required className="rounded-md border p-2" defaultValue={initialData?.fecha ?? new Date().toISOString().slice(0, 10)} />
+      <input name="fecha" type="date" required className="rounded-md border p-2" defaultValue={initialData?.fecha ?? hoy} />
       <input name="concepto" required placeholder="Concepto" className="rounded-md border p-2" defaultValue={initialData?.concepto ?? ""} />
       <input name="monto" required type="number" min="0.01" step="0.01" placeholder="Monto" className="rounded-md border p-2" defaultValue={initialData?.monto ?? ""} />
       <select name="metodoPago" required className="rounded-md border p-2" defaultValue={initialData?.metodoPago ?? ""}>
