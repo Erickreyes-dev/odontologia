@@ -236,6 +236,10 @@ export async function eliminarClinica(id: string, nombre: string): Promise<Resul
         await tx.planEtapa.deleteMany({ where });
         await tx.constanciaMedica.deleteMany({ where });
         await tx.receta.deleteMany({ where: { tenantId: id } });
+        await tx.ordenExamen.deleteMany({ where: { tenantId: id } });
+        await tx.control.deleteMany({ where: { tenantId: id } });
+        await tx.referencia.deleteMany({ where: { tenantId: id } });
+        await tx.vacuna.deleteMany({ where: { tenantId: id } });
         await tx.consulta.deleteMany({ where });
         await tx.cita.deleteMany({ where });
         await tx.financiamiento.deleteMany({ where });

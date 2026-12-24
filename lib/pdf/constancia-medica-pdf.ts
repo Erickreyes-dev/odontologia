@@ -1,87 +1,39 @@
 "use client";
 
-import { jsPDF } from "jspdf";
-import { format } from "date-fns";
-import { es } from "date-fns/locale";
+import type { ConstanciaGuardada } from "@/lib/constancias";
+import { hora12, textoDia } from "@/lib/fecha-clinica";
+import { crearHojaMedica, nombreDeArchivo, type PacientePDF } from "@/lib/pdf/hoja-medica";
+import type { Membrete } from "@/lib/recetas-datos";
 
-type ConstanciaPdfInput = {
-  clinicName: string;
-  pacienteNombre: string;
-  medicoNombre: string;
-  motivo: string;
-  diasReposo: number;
-  fechaGeneracion?: Date;
-  clinicTelefono?: string | null;
-  clinicCorreo?: string | null;
-};
+const TITULOS = { reposo: "Constancia médica", asistencia: "Constancia de asistencia", salud: "Constancia de buena salud" };
+const enPalabras = (dia: string) => textoDia(dia, "d 'de' MMMM 'de' yyyy");
 
-export function generateConstanciaMedicaPDF(data: ConstanciaPdfInput) {
-  const doc = new jsPDF();
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 20;
-  let y = 24;
-
-  const centerText = (text: string, fontSize = 12, gap = 8) => {
-    doc.setFontSize(fontSize);
-    const textWidth = doc.getTextWidth(text);
-    doc.text(text, (pageWidth - textWidth) / 2, y);
-    y += gap;
-  };
-
-  const fecha = data.fechaGeneracion ?? new Date();
-
-  doc.setFont("helvetica", "bold");
-  centerText(data.clinicName, 18, 8);
-
-  doc.setFont("helvetica", "normal");
-  if (data.clinicTelefono) {
-    centerText(`Teléfono: ${data.clinicTelefono}`, 10, 5);
+function cuerpo(constancia: ConstanciaGuardada, paciente: string) {
+  const { tipo, dia, diasReposo, diaVisita, horaEntrada, horaSalida, medico } = constancia;
+  if (tipo === "asistencia") {
+    const horario = horaEntrada && horaSalida ? `, de ${hora12(horaEntrada)} a ${hora12(horaSalida)}` : ".";
+    return `Se hace constar que ${paciente} asistió a esta clínica el ${enPalabras(diaVisita ?? dia)}${horario}`;
   }
-  if (data.clinicCorreo) {
-    centerText(`Correo: ${data.clinicCorreo}`, 10, 7);
+  if (tipo === "salud") return `Se hace constar que ${paciente} fue examinado(a) por ${medico} el ${enPalabras(dia)} y que, al momento del examen, se encuentra en aparente buen estado de salud.`;
+  return `Se hace constar que ${paciente} fue atendido(a) por ${medico}. Se indica reposo por ${diasReposo} ${diasReposo === 1 ? "día" : "días"}.`;
+}
+
+export async function crearConstanciaPDF(constancia: ConstanciaGuardada, paciente: PacientePDF, clinica: Membrete) {
+  const hoja = await crearHojaMedica(paciente, clinica);
+  hoja.empezar(TITULOS[constancia.tipo], enPalabras(constancia.dia));
+  hoja.bajar(8);
+  hoja.escribir(cuerpo(constancia, paciente.nombre), { despues: 6 });
+  if (constancia.motivo) {
+    hoja.reservar(14);
+    hoja.escribir(constancia.tipo === "reposo" ? "Motivo" : "Observaciones", { negrita: true, despues: 0.5 });
+    hoja.escribir(constancia.motivo);
   }
+  hoja.firmar(constancia);
+  hoja.numerar();
+  return hoja.doc;
+}
 
-  centerText("CONSTANCIA MÉDICA", 14, 12);
-
-  doc.setDrawColor(180, 180, 180);
-  doc.line(margin, y - 4, pageWidth - margin, y - 4);
-
-  doc.setFontSize(11);
-  doc.text(`Fecha de generación: ${format(fecha, "dd 'de' MMMM 'de' yyyy", { locale: es })}`, margin, y + 6);
-  y += 18;
-
-  const parrafo = [
-    "Por medio de la presente se hace constar que el(la) paciente",
-    `${data.pacienteNombre}, fue atendido(a) por el(la) médico(a) ${data.medicoNombre}.`,
-    `Se indica reposo por ${data.diasReposo} día(s).`,
-  ].join(" ");
-
-  const parrafoLines = doc.splitTextToSize(parrafo, pageWidth - margin * 2);
-  doc.text(parrafoLines, margin, y);
-  y += parrafoLines.length * 6 + 8;
-
-  doc.setFont("helvetica", "bold");
-  doc.text("Motivo:", margin, y);
-  y += 7;
-
-  doc.setFont("helvetica", "normal");
-  const motivoLines = doc.splitTextToSize(data.motivo, pageWidth - margin * 2);
-  doc.text(motivoLines, margin, y);
-  y += motivoLines.length * 6 + 18;
-
-  const firmaY = Math.max(y, pageHeight - 60);
-
-  doc.line(margin, firmaY, pageWidth / 2 - 10, firmaY);
-  doc.line(pageWidth / 2 + 10, firmaY, pageWidth - margin, firmaY);
-
-  doc.setFontSize(10);
-  doc.text(data.medicoNombre, margin, firmaY + 6);
-  doc.text("Nombre y firma del médico", margin, firmaY + 11);
-
-  doc.text("Sello de la clínica", pageWidth / 2 + 10, firmaY + 11);
-
-  const fileDate = format(fecha, "yyyyMMdd");
-  const normalizedName = data.pacienteNombre.replace(/\s+/g, "_");
-  doc.save(`constancia_medica_${normalizedName}_${fileDate}.pdf`);
+export async function descargarConstanciaPDF(constancia: ConstanciaGuardada, paciente: PacientePDF, clinica: Membrete) {
+  const doc = await crearConstanciaPDF(constancia, paciente, clinica);
+  doc.save(nombreDeArchivo("constancia", paciente.nombre, constancia.dia));
 }

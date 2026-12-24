@@ -1,11 +1,18 @@
 import * as z from "zod";
+import { diagnosticoSchema, MAXIMO_DIAGNOSTICOS } from "@/lib/cie10";
+import { controlSchema } from "@/lib/controles";
 import { signosVitalesCampos } from "@/lib/signos-vitales";
 
 export const ConsultaSchema = z.object({
   id: z.string().optional(),
   citaId: z.string().min(1, "La cita es requerida"),
   fechaConsulta: z.date().optional().nullable(),
+  motivoConsulta: z.string().trim().max(255, "El motivo de la visita es muy largo").nullable().optional(),
+  enfermedadActual: z.string().max(10_000, "La enfermedad actual es muy larga").nullable().optional(),
   diagnostico: z.string().nullable().optional(),
+  diagnosticos: z.array(diagnosticoSchema).max(MAXIMO_DIAGNOSTICOS, `Una consulta lleva hasta ${MAXIMO_DIAGNOSTICOS} diagnósticos con código`).optional(),
+  /** Vacío: no hay control. Sin enviar: se deja el que estaba. */
+  control: controlSchema.nullable().optional(),
   notas: z.string().nullable().optional(),
   observacionesClinicas: z.string().nullable().optional(),
   examenFisico: z.string().max(10_000, "El examen físico es muy largo").nullable().optional(),

@@ -6,6 +6,7 @@ import type { Prisma } from "@/lib/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { leerSignos } from "@/lib/signos-vitales";
 import { tenantWhere } from "@/lib/tenant-query";
+import type { VacunaGuardada } from "@/lib/vacunas";
 import { getPagosRecibidos, getPorCobrar } from "@/app/(protected)/pagos/cobros-datos";
 import type { AlertaClinica, CitaPerfil, ConsultaPerfil, FinanciamientoPerfil, PlanPerfil } from "./perfil-tipos";
 
@@ -36,12 +37,16 @@ export async function getCitasPerfil(pacienteId: string, zona: string) {
       fechaHora: true,
       estado: true,
       motivo: true,
+      control: { select: { dia: true, motivo: true } },
       medico: { select: { empleado: { select: { nombre: true, apellido: true } } } },
       consultorio: { select: { nombre: true } },
       consulta: {
         select: {
           fechaConsulta: true,
+          motivoConsulta: true,
+          enfermedadActual: true,
           diagnostico: true,
+          diagnosticos: { select: { codigo: true, nombre: true }, orderBy: { orden: "asc" } },
           observacionesClinicas: true,
           notas: true,
           examenFisico: true,
@@ -53,6 +58,7 @@ export async function getCitasPerfil(pacienteId: string, zona: string) {
           saturacion: true,
           pesoKg: true,
           tallaCm: true,
+          perimetroCefalicoCm: true,
           piezasTratadas: true,
           odontogramaDetalle: true,
           total: true,
@@ -75,7 +81,11 @@ export async function getCitasPerfil(pacienteId: string, zona: string) {
     consultorio: cita.consultorio.nombre,
     consulta: consulta
       ? ({
+          motivoConsulta: consulta.motivoConsulta,
+          enfermedadActual: consulta.enfermedadActual,
           diagnostico: consulta.diagnostico,
+          diagnosticos: consulta.diagnosticos,
+          control: cita.control && { dia: cita.control.dia.toISOString().slice(0, 10), motivo: cita.control.motivo },
           observacionesClinicas: consulta.observacionesClinicas,
           notas: consulta.notas,
           examenFisico: consulta.examenFisico,
@@ -100,6 +110,11 @@ export async function getCitasPerfil(pacienteId: string, zona: string) {
     ),
     piezasTratadas: Array.from(new Set(conPiezas.flatMap((consulta) => piezasDe(consulta.piezasTratadas)))).sort((a, b) => a - b),
   };
+}
+
+export async function getVacunas(pacienteId: string): Promise<VacunaGuardada[]> {
+  const vacunas = await prisma.vacuna.findMany({ where: await tenantWhere<Prisma.VacunaWhereInput>({ pacienteId }), select: { id: true, nombre: true, dosis: true, dia: true, lote: true }, orderBy: [{ dia: "desc" }, { createAt: "desc" }] });
+  return vacunas.map((vacuna) => ({ ...vacuna, dia: vacuna.dia.toISOString().slice(0, 10) }));
 }
 
 export async function getPlanesPerfil(pacienteId: string, zona: string): Promise<PlanPerfil[]> {

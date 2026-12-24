@@ -94,6 +94,12 @@ model Tenant {
   cuotasFinanciamiento   CuotaFinanciamiento[]
   constanciasMedicas     ConstanciaMedica[]
   recetas                Receta[]
+  ordenesExamen          OrdenExamen[]
+  examenes               ExamenClinica[]
+  consultaDiagnosticos ConsultaDiagnostico[]
+  controles Control[]
+  referencias Referencia[]
+  vacunas Vacuna[]
   expedientesClinicos    ExpedienteClinicoPaciente[]
   recibos                Recibo[]
   reciboDetalles         ReciboDetalle[]
@@ -457,6 +463,10 @@ model Paciente {
   conocioClinicaCatalogo CatalogoConocioClinica? @relation(fields: [conocioClinicaCatalogoId], references: [id], onDelete: SetNull)
   decisionAgendarCatalogo CatalogoDecisionPaciente? @relation(fields: [decisionAgendarCatalogoId], references: [id], onDelete: SetNull)
   recetas Receta[]
+  ordenesExamen OrdenExamen[]
+  controles     Control[]
+  referencias   Referencia[]
+  vacunas       Vacuna[]
 
   @@unique([tenantId, identidad])
   @@index([tenantId])
@@ -574,6 +584,9 @@ model Medico {
   planEtapas         PlanEtapa[]
   constanciasMedicas ConstanciaMedica[]
   recetas            Receta[]
+  ordenesExamen      OrdenExamen[]
+  controles          Control[]
+  referencias        Referencia[]
   ingresos           Ingreso[]
   honorariosMedicos  HonorarioMedico[]
 
@@ -640,6 +653,9 @@ model Cita {
   consulta     Consulta?
   seguimientos Seguimiento[]
   recetas Receta[]
+  ordenesExamen OrdenExamen[]
+  control       Control?
+  referencias   Referencia[]
 
   @@index([tenantId])
   @@index([pacienteId])
@@ -654,6 +670,9 @@ model Consulta {
   citaId   String  @unique @db.VarChar(36)
 
   fechaConsulta         DateTime? @db.DateTime(6)
+  /// Por qué vino y cómo empezó, en esta visita. Lo del expediente es uno solo por paciente.
+  motivoConsulta        String?   @db.VarChar(255)
+  enfermedadActual      String?   @db.Text
   diagnostico           String?   @db.VarChar(255)
   notas                 String?   @db.Text
   observacionesClinicas String?   @db.Text
@@ -667,6 +686,7 @@ model Consulta {
   /// Siempre en kilos, aunque se escriba en libras.
   pesoKg                Decimal?  @db.Decimal(6, 3)
   tallaCm               Decimal?  @db.Decimal(4, 1)
+  perimetroCefalicoCm   Decimal?  @db.Decimal(4, 1)
   piezasTratadas        String?   @db.Text
   odontogramaDetalle    String?   @db.LongText
   total                 Decimal   @default(0) @db.Decimal(10, 2)
@@ -684,6 +704,7 @@ model Consulta {
   financiamiento Financiamiento? @relation(fields: [financiamientoId], references: [id])
   promocion      Promocion?      @relation(fields: [promocionId], references: [id])
 
+  diagnosticos     ConsultaDiagnostico[]
   detalles         ConsultaServicio[]
   productos        ConsultaProducto[]
   planEtapas       PlanEtapa[]
@@ -826,11 +847,15 @@ model PacienteArchivo {
   key        String   @db.VarChar(500)
   mimeType   String?  @db.VarChar(120)
   size       Int?
+  /// Orden de exámenes a la que responde, si es un resultado.
+  ordenExamenId String? @db.VarChar(36)
   createAt   DateTime @default(now())
 
   tenant   Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   paciente Paciente @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+  ordenExamen OrdenExamen? @relation(fields: [ordenExamenId], references: [id], onDelete: SetNull)
 
+  @@index([ordenExamenId])
   @@index([tenantId])
   @@index([pacienteId])
 }
@@ -1461,6 +1486,12 @@ model ConstanciaMedica {
   medicoId   String  @db.VarChar(36)
 
   fechaGeneracion DateTime @default(now()) @db.DateTime(6)
+  /// reposo, asistencia o salud.
+  tipo            String   @default("reposo") @db.VarChar(20)
+  /// Solo en las de asistencia: el día que vino, y de qué hora a qué hora.
+  dia             DateTime? @db.Date
+  horaEntrada     String?  @db.VarChar(5)
+  horaSalida      String?  @db.VarChar(5)
   diasReposo      Int
   motivo          String   @db.Text
 
@@ -1504,6 +1535,53 @@ model Receta {
   @@index([citaId])
 }
 
+model OrdenExamen {
+  id         String  @id @default(uuid()) @db.VarChar(36)
+  tenantId   String  @db.VarChar(36)
+  pacienteId String  @db.VarChar(36)
+  medicoId   String  @db.VarChar(36)
+  citaId     String? @db.VarChar(36)
+
+  fecha        DateTime  @default(now()) @db.DateTime(3)
+  /// Lista de { nombre, grupo }, como estaban el día de la orden.
+  examenes     Json
+  motivo       String?   @db.VarChar(255)
+  indicaciones String?   @db.Text
+  anulada      Boolean   @default(false)
+  /// Cuándo volvieron los resultados. Vacío: la orden está pendiente.
+  resultadosAt DateTime? @db.DateTime(3)
+
+  createAt DateTime @default(now())
+  updateAt DateTime @updatedAt
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  paciente Paciente          @relation(fields: [pacienteId], references: [id])
+  medico   Medico            @relation(fields: [medicoId], references: [idEmpleado])
+  cita     Cita?             @relation(fields: [citaId], references: [id], onDelete: SetNull)
+  archivos PacienteArchivo[]
+
+  @@index([tenantId, resultadosAt])
+  @@index([pacienteId])
+  @@index([medicoId])
+  @@index([citaId])
+}
+
+/// Cambios de cada clínica a la lista de `lib/examenes.ts`: los exámenes que agregó y los de la lista que ocultó.
+model ExamenClinica {
+  id       String  @id @default(uuid()) @db.VarChar(36)
+  tenantId String  @db.VarChar(36)
+  grupo    String  @db.VarChar(60)
+  nombre   String  @db.VarChar(120)
+  oculto   Boolean @default(false)
+
+  createAt DateTime @default(now())
+  updateAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, grupo, nombre])
+}
+
 
 model AuditLog {
   id             String   @id @default(uuid()) @db.VarChar(36)
@@ -1530,4 +1608,96 @@ model AuditLog {
   @@index([tenantId, entidad, entidadId])
   @@index([tenantId, accion])
   @@index([usuarioId])
+}
+
+/// Un diagnóstico con su código CIE-10. El texto libre sigue en Consulta.diagnostico.
+model ConsultaDiagnostico {
+  id         String @id @default(uuid()) @db.VarChar(36)
+  tenantId   String @db.VarChar(36)
+  consultaId String @db.VarChar(36)
+  codigo     String @db.VarChar(8)
+  nombre     String @db.VarChar(160)
+  orden      Int    @default(0)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  consulta Consulta @relation(fields: [consultaId], references: [id], onDelete: Cascade)
+
+  @@unique([consultaId, codigo])
+  @@index([tenantId, codigo])
+}
+
+/// Cuándo debe volver el paciente. Uno por visita, sin plan de tratamiento.
+model Control {
+  id         String  @id @default(uuid()) @db.VarChar(36)
+  tenantId   String  @db.VarChar(36)
+  pacienteId String  @db.VarChar(36)
+  medicoId   String  @db.VarChar(36)
+  citaId     String? @unique @db.VarChar(36)
+
+  dia       DateTime  @db.Date
+  motivo    String?   @db.VarChar(255)
+  /// Se quitó de la lista a mano. Si el paciente agenda o vuelve, deja de salir solo.
+  cerradoAt DateTime? @db.DateTime(3)
+
+  createAt DateTime @default(now())
+  updateAt DateTime @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  paciente Paciente @relation(fields: [pacienteId], references: [id])
+  medico   Medico   @relation(fields: [medicoId], references: [idEmpleado])
+  cita     Cita?    @relation(fields: [citaId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, cerradoAt, dia])
+  @@index([pacienteId])
+  @@index([medicoId])
+}
+
+model Referencia {
+  id         String  @id @default(uuid()) @db.VarChar(36)
+  tenantId   String  @db.VarChar(36)
+  pacienteId String  @db.VarChar(36)
+  medicoId   String  @db.VarChar(36)
+  citaId     String? @db.VarChar(36)
+
+  fecha        DateTime @default(now()) @db.DateTime(3)
+  especialidad String   @db.VarChar(120)
+  /// Médico u hospital, si se sabe.
+  dirigidaA    String?  @db.VarChar(160)
+  motivo       String   @db.Text
+  resumen      String?  @db.Text
+  urgente      Boolean  @default(false)
+  anulada      Boolean  @default(false)
+
+  createAt DateTime @default(now())
+  updateAt DateTime @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  paciente Paciente @relation(fields: [pacienteId], references: [id])
+  medico   Medico   @relation(fields: [medicoId], references: [idEmpleado])
+  cita     Cita?    @relation(fields: [citaId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([pacienteId])
+  @@index([medicoId])
+  @@index([citaId])
+}
+
+model Vacuna {
+  id         String @id @default(uuid()) @db.VarChar(36)
+  tenantId   String @db.VarChar(36)
+  pacienteId String @db.VarChar(36)
+
+  nombre String   @db.VarChar(120)
+  dosis  String?  @db.VarChar(60)
+  dia    DateTime @db.Date
+  lote   String?  @db.VarChar(60)
+
+  createAt DateTime @default(now())
+  updateAt DateTime @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  paciente Paciente @relation(fields: [pacienteId], references: [id])
+
+  @@index([tenantId])
+  @@index([pacienteId])
 }

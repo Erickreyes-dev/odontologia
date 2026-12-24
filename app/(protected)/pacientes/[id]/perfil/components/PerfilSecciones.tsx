@@ -1,16 +1,24 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PagoRecibido, PorCobrar } from "@/app/(protected)/pagos/cobros-tipos";
+import { FilaOrdenExamen } from "@/components/examenes";
 import { FilaReceta } from "@/components/recetas";
-import { textoDia } from "@/lib/fecha-clinica";
+import { FilaReferencia } from "@/components/referencias";
+import type { ConstanciaGuardada } from "@/lib/constancias";
+import type { OrdenExamenGuardada } from "@/lib/examenes";
+import { sumarMeses, textoDia } from "@/lib/fecha-clinica";
 import type { RecetaGuardada } from "@/lib/recetas";
 import type { Membrete } from "@/lib/recetas-datos";
+import type { ReferenciaGuardada } from "@/lib/referencias";
 import { tieneSignos } from "@/lib/signos-vitales";
 import { cn } from "@/lib/utils";
+import type { VacunaGuardada } from "@/lib/vacunas";
 import type { Paciente } from "../../../schema";
-import type { CitaPerfil, ConstanciaPerfil, FinanciamientoPerfil, PermisosPerfil, PlanPerfil, Seccion as NombreSeccion } from "../perfil-tipos";
+import type { CitaPerfil, FinanciamientoPerfil, PermisosPerfil, PlanPerfil, Seccion as NombreSeccion } from "../perfil-tipos";
 import { Archivos, type ArchivoPerfil } from "./Archivos";
 import { Citas } from "./Citas";
 import { Constancias } from "./Constancias";
@@ -19,6 +27,12 @@ import { Pagos } from "./Pagos";
 import { Diagnosticos, HistorialSignos } from "./ResumenClinico";
 import { ENLACE, Lista, Seccion, Vacio } from "./Seccion";
 import { Tratamientos, type CotizacionPerfil } from "./Tratamientos";
+import { Vacunas } from "./Vacunas";
+
+const esSexo = (genero: string | null | undefined): genero is "Masculino" | "Femenino" => genero === "Masculino" || genero === "Femenino";
+
+/** Las curvas de la OMS pesan: se cargan solo con pacientes menores de 19 años. */
+const Crecimiento = dynamic(() => import("./Crecimiento").then((modulo) => modulo.Crecimiento), { loading: () => <Vacio>Cargando la gráfica…</Vacio> });
 
 type Props = {
   inicial: NombreSeccion;
@@ -30,7 +44,12 @@ type Props = {
   clinica: Membrete;
   /** La clínica tiene el módulo de odontología. */
   odontologia: boolean;
+  /** Atiende consulta general, no solo dental. */
+  consultaGeneral: boolean;
   recetas: RecetaGuardada[];
+  referencias: ReferenciaGuardada[];
+  vacunas: VacunaGuardada[];
+  ordenesExamen: OrdenExamenGuardada[];
   puede: PermisosPerfil;
   citas: CitaPerfil[];
   odontograma: OdontogramaHistorialEntry[];
@@ -40,11 +59,12 @@ type Props = {
   pendiente: PorCobrar[];
   pagos: PagoRecibido[];
   financiamientos: FinanciamientoPerfil[];
-  constancias: ConstanciaPerfil[];
+  constancias: ConstanciaGuardada[];
   archivos: ArchivoPerfil[];
 };
 
-export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, clinica, odontologia, recetas, puede, citas, odontograma, piezasTratadas, planes, cotizaciones, pendiente, pagos, financiamientos, constancias, archivos }: Props) {
+export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, clinica, odontologia, consultaGeneral, recetas, referencias, vacunas, ordenesExamen, puede, citas, odontograma, piezasTratadas, planes, cotizaciones, pendiente, pagos, financiamientos, constancias, archivos }: Props) {
+  const router = useRouter();
   const [seccion, setSeccion] = useState(inicial);
   const barra = useRef<HTMLElement>(null);
   // En celular no caben todas: la elegida siempre queda a la vista.
@@ -63,9 +83,13 @@ export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, c
     ["citas", "Citas", citas.length],
     ["tratamientos", "Tratamientos", planes.length + cotizaciones.length],
     ["pagos", "Pagos", pagos.length],
-    ["archivos", "Recetas y archivos", recetas.length + archivos.length + constancias.length],
+    ["archivos", "Recetas y exámenes", recetas.length + ordenesExamen.length + referencias.length + archivos.length + constancias.length],
   ];
+  const enDocumentos = { nombre: `${paciente.nombre} ${paciente.apellido}`, identidad: paciente.identidad, nacimiento };
   const conPiezas = piezasTratadas.length > 0 || odontograma.length > 0;
+  const visitas = useMemo(() => citas.flatMap(({ dia, consulta }) => (consulta ? [{ dia, signos: consulta.signos }] : [])), [citas]);
+  const conMedidas = visitas.some(({ signos }) => signos.pesoKg || signos.tallaCm || signos.perimetroCefalicoCm);
+  const enCrecimiento = Boolean(nacimiento && nacimiento <= hoy && sumarMeses(nacimiento, 228) > hoy) && (consultaGeneral || conMedidas);
   const datos: [string, string | null | undefined][] = [
     ["Nacimiento", nacimiento && textoDia(nacimiento, "d 'de' MMMM yyyy")],
     ["Dirección", paciente.direccion],
@@ -107,8 +131,18 @@ export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, c
                   )}
                 </Seccion>
               ) : null}
-              {!odontologia || citas.some((cita) => tieneSignos(cita.consulta?.signos)) ? <HistorialSignos citas={citas} /> : null}
-              {odontologia ? null : <Diagnosticos citas={citas} />}
+              {consultaGeneral || citas.some((cita) => tieneSignos(cita.consulta?.signos)) ? <HistorialSignos citas={citas} /> : null}
+              {enCrecimiento && nacimiento ? (
+                <Seccion titulo="Crecimiento">
+                  {esSexo(paciente.genero) ? (
+                    <Crecimiento nacimiento={nacimiento} hoy={hoy} sexo={paciente.genero} visitas={visitas} />
+                  ) : (
+                    <Vacio>Las curvas son distintas para niños y niñas. Anota el género en los datos del paciente para verlas.</Vacio>
+                  )}
+                </Seccion>
+              ) : null}
+              {consultaGeneral ? <Diagnosticos citas={citas} /> : null}
+              {consultaGeneral || vacunas.length > 0 ? <Vacunas pacienteId={paciente.id} nacimiento={nacimiento} hoy={hoy} vacunas={vacunas} puedeAgregar={puede.constancias} puedeBorrar={puede.editar} /> : null}
             </div>
             <Seccion titulo="Datos" accion={puede.editar ? <Link href={`/pacientes/${paciente.id}/edit`} className={ENLACE}>Editar</Link> : null}>
               <dl className="divide-y border-t">
@@ -129,11 +163,21 @@ export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, c
           <div className="space-y-4">
             <Seccion titulo="Recetas">
               <Lista filas={recetas} vacio="No tiene recetas. Se hacen desde la consulta.">
-                {(receta) => <FilaReceta receta={receta} paciente={{ nombre: `${paciente.nombre} ${paciente.apellido}`, identidad: paciente.identidad, nacimiento }} clinica={clinica} />}
+                {(receta) => <FilaReceta receta={receta} paciente={enDocumentos} clinica={clinica} />}
               </Lista>
             </Seccion>
+            <Seccion titulo="Exámenes">
+              <Lista filas={ordenesExamen} vacio="No tiene órdenes de exámenes. Se hacen desde la consulta.">
+                {(orden) => <FilaOrdenExamen orden={orden} paciente={enDocumentos} clinica={clinica} puedeSubir={puede.constancias} onCambio={() => router.refresh()} />}
+              </Lista>
+            </Seccion>
+            {referencias.length > 0 ? (
+              <Seccion titulo="Referencias a especialista">
+                <Lista filas={referencias} vacio="">{(referencia) => <FilaReferencia referencia={referencia} paciente={enDocumentos} clinica={clinica} />}</Lista>
+              </Seccion>
+            ) : null}
             <Archivos pacienteId={paciente.id} archivos={archivos} puedeSubir={puede.constancias} puedeBorrar={puede.editar} />
-            <Constancias pacienteId={paciente.id} pacienteNombre={`${paciente.nombre} ${paciente.apellido}`} hoy={hoy} constancias={constancias} clinica={clinica} puedeCrear={puede.constancias} puedeEditar={puede.editar} />
+            <Constancias pacienteId={paciente.id} paciente={enDocumentos} hoy={hoy} constancias={constancias} clinica={clinica} puedeCrear={puede.constancias} puedeEditar={puede.editar} />
           </div>
         ) : null}
       </div>

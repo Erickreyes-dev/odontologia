@@ -30,6 +30,7 @@ export const signosVitalesCampos = {
   saturacion: entera("Oxígeno", 20, 100),
   pesoKg: medida("Peso", 0.2, 600),
   tallaCm: medida("Talla", 20, 260, " Va en centímetros, por ejemplo 170."),
+  perimetroCefalicoCm: medida("Perímetro cefálico", 20, 70, " Va en centímetros."),
 };
 
 export const SIGNOS = Object.keys(signosVitalesCampos) as (keyof SignosVitales)[];
@@ -43,6 +44,7 @@ export type SignosVitales = {
   saturacion: number | null;
   pesoKg: number | null;
   tallaCm: number | null;
+  perimetroCefalicoCm: number | null;
 };
 
 /** De la base de datos, donde los decimales no son números, a números normales. */
@@ -71,6 +73,7 @@ export function describirSignos(signos: SignosVitales): [nombre: string, valor: 
       ["Peso", pesoKg && `${unDecimal(pesoKg)} kg (${unDecimal(aLibras(pesoKg))} lb)`],
       ["Talla", tallaCm && `${unDecimal(tallaCm)} cm`],
       ["IMC", imc],
+      ["Perímetro cefálico", signos.perimetroCefalicoCm && `${unDecimal(signos.perimetroCefalicoCm)} cm`],
     ] as [string, string | null][]
   ).filter((par): par is [string, string] => Boolean(par[1]));
 }

@@ -8,3 +8,10 @@ export const tieneOdontologia = cache(async () => {
   const clinica = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { odontologia: true } });
   return clinica?.odontologia ?? true;
 });
+
+/** Una clínica dental atiende consulta general si tiene al menos un médico que no es odontólogo. */
+export const tieneConsultaGeneral = cache(async () => {
+  if (!(await tieneOdontologia())) return true;
+  const { tenantId } = await getTenantContext();
+  return (await prisma.medico.count({ where: { tenantId, activo: true, odontologia: false } })) > 0;
+});

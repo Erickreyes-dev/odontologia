@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache";
 import type * as z from "zod";
 import { Consulta, ConsultaSchema } from "./schema";
 import { bloquearFinanciamiento, cuotasSinOrden } from "@/lib/cobros";
+import { diaEnZona, sumarMeses } from "@/lib/fecha-clinica";
 import { mensajeDeError } from "@/lib/mensaje-error";
 import { promocionVigente } from "@/lib/promociones";
 import { leerSignos, SIGNOS } from "@/lib/signos-vitales";
@@ -15,6 +16,7 @@ import { tenantWhere } from "@/lib/tenant-query";
 import { getTenantContext } from "@/lib/tenant";
 import { Prisma } from "@/lib/generated/prisma";
 import { createAuditLog } from "@/lib/audit-log";
+import { getZonaClinica } from "@/lib/zona-clinica";
 
 const parsePiezasTratadas = (value: string | null | undefined): number[] => {
   if (!value) return [];
@@ -118,8 +120,10 @@ export async function getConsultaByCitaId(citaId: string): Promise<Consulta | nu
       include: {
         detalles: { include: { servicio: true } },
         productos: { include: { producto: true } },
+        diagnosticos: { select: { codigo: true, nombre: true }, orderBy: { orden: "asc" } },
         cita: {
           include: {
+            control: { select: { dia: true, motivo: true } },
             paciente: {
               select: {
                 id: true,
@@ -150,7 +154,11 @@ export async function getConsultaByCitaId(citaId: string): Promise<Consulta | nu
       id: r.id,
       citaId: r.citaId,
       fechaConsulta: r.fechaConsulta ? new Date(r.fechaConsulta) : null,
+      motivoConsulta: r.motivoConsulta,
+      enfermedadActual: r.enfermedadActual,
       diagnostico: r.diagnostico,
+      diagnosticos: r.diagnosticos,
+      control: r.cita.control ? { dia: r.cita.control.dia.toISOString().slice(0, 10), motivo: r.cita.control.motivo } : null,
       notas: r.notas,
       observacionesClinicas: r.observacionesClinicas,
       examenFisico: r.examenFisico,
@@ -201,8 +209,10 @@ export async function getConsultaById(id: string): Promise<Consulta | null> {
       include: {
         detalles: { include: { servicio: true } },
         productos: { include: { producto: true } },
+        diagnosticos: { select: { codigo: true, nombre: true }, orderBy: { orden: "asc" } },
         cita: {
           include: {
+            control: { select: { dia: true, motivo: true } },
             paciente: {
               select: {
                 id: true,
@@ -233,7 +243,11 @@ export async function getConsultaById(id: string): Promise<Consulta | null> {
       id: r.id,
       citaId: r.citaId,
       fechaConsulta: r.fechaConsulta ? new Date(r.fechaConsulta) : null,
+      motivoConsulta: r.motivoConsulta,
+      enfermedadActual: r.enfermedadActual,
       diagnostico: r.diagnostico,
+      diagnosticos: r.diagnosticos,
+      control: r.cita.control ? { dia: r.cita.control.dia.toISOString().slice(0, 10), motivo: r.cita.control.motivo } : null,
       notas: r.notas,
       observacionesClinicas: r.observacionesClinicas,
       examenFisico: r.examenFisico,
@@ -284,7 +298,7 @@ async function guardarConsultaEnTx(tx: Prisma.TransactionClient, datos: DatosCon
   const { tenantId } = await getTenantContext();
   await tx.$queryRaw`SELECT id FROM Cita WHERE id = ${datos.citaId} AND tenantId = ${tenantId} FOR UPDATE`;
   if (finalizar && datos.financiamientoId) await bloquearFinanciamiento(tx, datos.financiamientoId);
-  const cita = await tx.cita.findFirst({ where: { id: datos.citaId, tenantId }, select: { id: true, pacienteId: true } });
+  const cita = await tx.cita.findFirst({ where: { id: datos.citaId, tenantId }, select: { id: true, pacienteId: true, medicoId: true, fechaHora: true } });
   if (!cita) throw new Error("La cita no existe");
 
   // La consulta se busca por la cita y la clínica, nunca por el id que manda la pantalla.
@@ -325,6 +339,8 @@ async function guardarConsultaEnTx(tx: Prisma.TransactionClient, datos: DatosCon
 
   const campos = {
     fechaConsulta: datos.fechaConsulta ?? null,
+    motivoConsulta: datos.motivoConsulta || null,
+    enfermedadActual: datos.enfermedadActual?.trim() || null,
     diagnostico: datos.diagnostico,
     notas: datos.notas,
     observacionesClinicas: datos.observacionesClinicas,
@@ -353,12 +369,40 @@ async function guardarConsultaEnTx(tx: Prisma.TransactionClient, datos: DatosCon
     data: productos.map(({ productoId, cantidad }) => ({ id: randomUUID(), tenantId, consultaId, productoId, cantidad, precioUnitarioAplicado: precios.get(productoId) ?? 0 })),
   });
 
+  if (datos.diagnosticos) {
+    const diagnosticos = [...new Map(datos.diagnosticos.map((diagnostico) => [diagnostico.codigo, diagnostico])).values()];
+    await tx.consultaDiagnostico.deleteMany({ where: { consultaId } });
+    await tx.consultaDiagnostico.createMany({ data: diagnosticos.map(({ codigo, nombre }, orden) => ({ id: randomUUID(), tenantId, consultaId, codigo, nombre, orden })) });
+  }
+  if (datos.control !== undefined) await guardarControl(tx, tenantId, cita, datos.control);
+
   await ajustarStockProductosConsulta(tx, tenantId, consultaId, previa?.productos ?? [], productos);
   if (!previa || finalizar) await tx.cita.update({ where: { id: cita.id }, data: { estado: "atendida" } });
 
   const planTratamientoId = campos.seguimientoId ? await completarSeguimiento(tx, tenantId, campos.seguimientoId, cita, finalizar) : null;
 
   return { tenantId, consultaId, previa, total, pacienteId: cita.pacienteId, planTratamientoId };
+}
+
+/** El próximo control de esta visita. Solo se toca si cambió: guardar otra vez no reabre uno que ya se quitó de la lista. */
+async function guardarControl(tx: Prisma.TransactionClient, tenantId: string, cita: { id: string; pacienteId: string; medicoId: string; fechaHora: Date }, control: NonNullable<DatosConsulta["control"]> | null) {
+  const previo = await tx.control.findUnique({ where: { citaId: cita.id } });
+  if (!control) {
+    if (previo) await tx.control.delete({ where: { id: previo.id } });
+    return;
+  }
+  const dia = new Date(`${control.dia}T00:00:00.000Z`);
+  const motivo = control.motivo || null;
+  if (previo?.dia.getTime() === dia.getTime() && previo.motivo === motivo) return;
+  const visita = diaEnZona(cita.fechaHora, await getZonaClinica());
+  if (control.dia <= visita) throw new Error("El próximo control tiene que ser después de esta visita.");
+  if (control.dia > sumarMeses(visita, 60)) throw new Error("El próximo control puede ser hasta dentro de 5 años. Revisa la fecha.");
+  const datos = { dia, motivo, ...(previo?.dia.getTime() !== dia.getTime() && { cerradoAt: null }) };
+  await tx.control.upsert({
+    where: { citaId: cita.id },
+    create: { id: randomUUID(), tenantId, pacienteId: cita.pacienteId, medicoId: cita.medicoId, citaId: cita.id, ...datos },
+    update: datos,
+  });
 }
 
 /** Marca como realizada la etapa del plan que se atendió. Al finalizar, si ya no queda ninguna, completa el plan. */
@@ -385,6 +429,8 @@ function actualizarPantallas(citaId: string, pacienteId: string, planId: string 
   revalidatePath("/citas");
   revalidatePath(`/citas/${citaId}/consulta`);
   revalidatePath("/inventario");
+  revalidatePath("/controles");
+  revalidatePath("/diagnosticos");
   revalidatePath(`/pacientes/${pacienteId}/perfil`);
   if (planId) {
     revalidatePath("/planes-tratamiento");

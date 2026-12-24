@@ -22,6 +22,7 @@ const PERMISO_POR_TIPO = {
   pago: "ver_pagos",
   orden_cobro: "ver_pagos",
   paciente: "ver_pacientes",
+  control: "ver_pacientes",
 } as const;
 
 export type TipoMensajeWhatsapp = keyof typeof PERMISO_POR_TIPO;
@@ -202,6 +203,17 @@ async function redactar(tipo: TipoMensajeWhatsapp, id: string, ctx: Contexto): P
           "",
           "Si ya realizaste el pago, ignora este mensaje.",
         ],
+      };
+    }
+
+    case "control": {
+      const control = await prisma.control.findFirst({ where, include: { paciente: seleccionPaciente } });
+      if (!control || control.cerradoAt) throw new MensajeWhatsappError("Este control ya no está pendiente.");
+      // El motivo no se escribe: el mensaje lo puede leer otra persona.
+      const paso = control.dia.toISOString().slice(0, 10) < ctx.hoy;
+      return {
+        paciente: control.paciente,
+        lineas: [`Te recordamos tu próximo control. ${paso ? "Estaba previsto" : "Está previsto"} para el ${ctx.fecha(control.dia)}.`, "", "Responde a este mensaje para agendar tu cita."],
       };
     }
 

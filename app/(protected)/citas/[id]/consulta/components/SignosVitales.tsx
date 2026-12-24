@@ -25,10 +25,11 @@ const unidadGuardada = (): "kg" | "lb" => {
 };
 const escribirPeso = (kilos: number | null | undefined, unidad: "kg" | "lb") => (kilos && Number.isFinite(kilos) ? unDecimal(unidad === "lb" ? aLibras(kilos) : kilos) : "");
 
-export function SignosVitales({ form, anteriores }: { form: UseFormReturn<Consulta>; anteriores: SignosAnteriores }) {
+export function SignosVitales({ form, anteriores, esBebe }: { form: UseFormReturn<Consulta>; anteriores: SignosAnteriores; esBebe: boolean }) {
   const id = useId();
   const [unidad, setUnidad] = useState(unidadGuardada);
   const [pesoKg, tallaCm] = useWatch({ control: form.control, name: ["pesoKg", "tallaCm"] });
+  const [verCabeza] = useState(() => esBebe || Boolean(form.getValues("perimetroCefalicoCm")));
   const [peso, setPeso] = useState(() => escribirPeso(form.getValues("pesoKg"), unidad));
   const imc = Number.isFinite(pesoKg) && Number.isFinite(tallaCm) && Number(tallaCm) >= 20 ? masaCorporal(pesoKg, tallaCm) : null;
 
@@ -93,6 +94,7 @@ export function SignosVitales({ form, anteriores }: { form: UseFormReturn<Consul
           </div>
         </div>
         {numero("tallaCm", "Talla", "cm")}
+        {verCabeza ? numero("perimetroCefalicoCm", "Perímetro cefálico", "cm") : null}
         {imc ? (
           <div className="min-w-0">
             <p className="text-sm font-medium leading-none">Masa corporal</p>

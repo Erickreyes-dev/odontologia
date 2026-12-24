@@ -59,7 +59,7 @@ export function Citas({ citas, hoy, puede, accion }: { citas: CitaPerfil[]; hoy:
 export function DetalleConsulta({ cita, puedeEditar, onCerrar }: { cita: CitaPerfil | null; puedeEditar: boolean; onCerrar: () => void }) {
   const consulta = cita?.consulta;
   const notas = consulta
-    ? ([["Signos vitales", describirSignos(consulta.signos).map(([nombre, valor]) => `${nombre}: ${valor}`).join(" · ")], ["Examen físico", consulta.examenFisico], ["Diagnóstico", consulta.diagnostico], ["Observaciones", consulta.observacionesClinicas], ["Notas", consulta.notas]] as const).filter(([, texto]) => texto?.trim())
+    ? ([["Motivo de la visita", consulta.motivoConsulta], ["Enfermedad actual", consulta.enfermedadActual], ["Signos vitales", describirSignos(consulta.signos).map(([nombre, valor]) => `${nombre}: ${valor}`).join(" · ")], ["Examen físico", consulta.examenFisico], ["Diagnóstico", consulta.diagnostico], ["Con código CIE-10", consulta.diagnosticos.map(({ codigo, nombre }) => `${codigo} ${nombre}`).join("\n")], ["Observaciones", consulta.observacionesClinicas], ["Notas", consulta.notas], ["Próximo control", consulta.control && [textoDia(consulta.control.dia, "d 'de' MMMM yyyy"), consulta.control.motivo].filter(Boolean).join(": ")]] as const).filter(([, texto]) => texto?.trim())
     : [];
   return (
     <Dialog open={Boolean(consulta)} onOpenChange={(open) => !open && onCerrar()}>

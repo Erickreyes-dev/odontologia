@@ -1,3 +1,4 @@
+import type { Diagnostico } from "@/lib/cie10";
 import type { SignosVitales } from "@/lib/signos-vitales";
 
 export const SECCIONES = ["resumen", "citas", "tratamientos", "pagos", "archivos"] as const;
@@ -6,6 +7,10 @@ export type Seccion = (typeof SECCIONES)[number];
 export type AlertaClinica = { nombre: string; detalle: string | null };
 
 export type ConsultaPerfil = {
+  motivoConsulta: string | null;
+  enfermedadActual: string | null;
+  diagnosticos: Diagnostico[];
+  control: { dia: string; motivo: string | null } | null;
   diagnostico: string | null;
   observacionesClinicas: string | null;
   notas: string | null;
@@ -33,8 +38,6 @@ export type CitaPerfil = {
 export type PlanPerfil = { id: string; nombre: string; estado: string; inicio: string; medico: string | null; etapas: number; hechos: number; pasos: number };
 
 export type FinanciamientoPerfil = { id: string; nombre: string; estado: string; total: number; saldo: number; cuotas: number; pagadas: number; proxima: string | null };
-
-export type ConstanciaPerfil = { id: string; dia: string; motivo: string; diasReposo: number; medico: string };
 
 /** Lo que esta persona puede hacer desde el perfil. */
 export type PermisosPerfil = {

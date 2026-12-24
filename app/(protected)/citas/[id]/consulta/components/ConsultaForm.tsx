@@ -20,9 +20,16 @@ import { ARCHIVO_MUY_GRANDE, MAXIMO_ARCHIVO } from "@/lib/archivos";
 import { eliminarArchivoConsulta, finalizarConsulta, registrarArchivoConsulta, upsertConsulta } from "../actions";
 import { AdjuntosConsulta, subirArchivoConsulta, type ArchivoConsulta } from "./AdjuntosConsulta";
 import { CuentaConsulta, type OrdenActiva } from "./CuentaConsulta";
+import { DiagnosticosCie } from "./DiagnosticosCie";
+import { ExamenesConsulta, type DatosExamenes } from "./ExamenesConsulta";
 import { OdontogramaSelector } from "./OdontogramaSelector";
+import { ProximoControl } from "./ProximoControl";
 import { RecetasConsulta, type DatosRecetas } from "./RecetasConsulta";
+import { ReferenciasConsulta } from "./ReferenciasConsulta";
 import { SignosVitales, type SignosAnteriores } from "./SignosVitales";
+import type { Diagnostico } from "@/lib/cie10";
+import { simple } from "@/lib/examenes";
+import { resumirCaso, type ReferenciaGuardada } from "@/lib/referencias";
 import { SIGNOS, tieneSignos } from "@/lib/signos-vitales";
 
 /** Largo de la columna `diagnostico`. Con más texto, la base de datos rechaza la consulta completa. */
@@ -87,17 +94,29 @@ export interface ConsultaFormProps {
   edad: string | null;
   signosAnteriores: SignosAnteriores;
   recetas: DatosRecetas;
+  examenes: DatosExamenes;
+  referencias: ReferenciaGuardada[];
+  /** El día de la cita en la zona de la clínica. */
+  visita: string;
+  /** Menor de 3 años: se mide la cabeza. */
+  esBebe: boolean;
+  /** Un médico: hace recetas y órdenes de exámenes. */
   puedeRecetar: boolean;
 }
 
 /** Una consulta nueva arranca con los servicios de la etapa del plan que está ligada a la cita. */
-function valoresIniciales({ cita, consulta, seguimientos }: Pick<ConsultaFormProps, "cita" | "consulta" | "seguimientos">): Consulta {
+function valoresIniciales({ cita, consulta, seguimientos, odontologia }: Pick<ConsultaFormProps, "cita" | "consulta" | "seguimientos" | "odontologia">): Consulta {
   const etapa = consulta ? undefined : seguimientos.find((item) => item.citaId === cita.id);
   return {
     id: consulta?.id || undefined,
     citaId: cita.id,
     fechaConsulta: consulta?.fechaConsulta ?? new Date(cita.fechaHora),
+    // Lo que se anotó al agendar es un buen comienzo.
+    motivoConsulta: consulta?.motivoConsulta || (consulta || odontologia ? "" : (cita.motivo ?? "")),
+    enfermedadActual: consulta?.enfermedadActual || "",
     diagnostico: consulta?.diagnostico || "",
+    diagnosticos: consulta?.diagnosticos ?? [],
+    control: consulta?.control ?? null,
     notas: consulta?.notas || "",
     observacionesClinicas: consulta?.observacionesClinicas || "",
     examenFisico: consulta?.examenFisico || "",
@@ -140,6 +159,10 @@ export function ConsultaForm({
   edad,
   signosAnteriores,
   recetas,
+  examenes,
+  referencias,
+  visita,
+  esBebe,
   puedeRecetar,
 }: ConsultaFormProps) {
   const router = useRouter();
@@ -154,14 +177,18 @@ export function ConsultaForm({
   const [verNotas, setVerNotas] = useState(!odontologia || Boolean(consulta?.notas));
   const [verSignos, setVerSignos] = useState(!odontologia || tieneSignos(consulta));
   const verExamen = !odontologia || Boolean(consulta?.examenFisico);
+  const verMotivo = !odontologia || Boolean(consulta?.motivoConsulta || consulta?.enfermedadActual);
+  const verCodigos = !odontologia || Boolean(consulta?.diagnosticos?.length);
   const [verFecha, setVerFecha] = useState(false);
 
   const form = useForm<Consulta>({
     resolver: zodResolver(ConsultaSchema),
-    defaultValues: valoresIniciales({ cita, consulta, seguimientos }),
+    defaultValues: valoresIniciales({ cita, consulta, seguimientos, odontologia }),
   });
   const odontogramaDetalle = useWatch({ control: form.control, name: "odontogramaDetalle" }) ?? [];
   const diagnostico = useWatch({ control: form.control, name: "diagnostico" }) ?? "";
+  const diagnosticos = useWatch({ control: form.control, name: "diagnosticos" }) ?? [];
+  const control = useWatch({ control: form.control, name: "control" }) ?? null;
   const fechaConsulta = useWatch({ control: form.control, name: "fechaConsulta" });
 
   // Cerrar la pestaña no debe borrar una consulta a medio escribir.
@@ -272,6 +299,19 @@ export function ConsultaForm({
       (errors) => toast.error("Falta corregir un dato", { description: primerError(errors) }),
     )();
 
+  // El nombre también se escribe en el diagnóstico: es lo que sale en las listas, las órdenes y el Excel.
+  const agregarDiagnostico = (nuevo: Diagnostico) => {
+    form.setValue("diagnosticos", [...diagnosticos, nuevo], { shouldDirty: true });
+    const junto = [diagnostico.trim(), nuevo.nombre].filter(Boolean).join(", ");
+    if (!simple(diagnostico).includes(simple(nuevo.nombre)) && junto.length <= DIAGNOSTICO_MAX) form.setValue("diagnostico", junto, { shouldDirty: true });
+  };
+  const quitarDiagnostico = (quitado: Diagnostico) => {
+    form.setValue("diagnosticos", diagnosticos.filter((fila) => fila.codigo !== quitado.codigo), { shouldDirty: true });
+    // Solo se borra del texto si sigue tal como se agregó.
+    const partes = diagnostico.split(", ");
+    if (partes.includes(quitado.nombre)) form.setValue("diagnostico", partes.filter((parte) => parte !== quitado.nombre).join(", "), { shouldDirty: true });
+  };
+
   const { paciente, medico, consultorio } = cita;
   const fechaCita = new Date(cita.fechaHora);
   const datosPaciente = [edad, paciente?.genero, paciente?.identidad, paciente?.telefono].filter(Boolean).join(" · ");
@@ -335,7 +375,16 @@ export function ConsultaForm({
             />
           ) : null}
 
-          {verSignos ? <SignosVitales form={form} anteriores={signosAnteriores} /> : null}
+          {verMotivo ? (
+            <section className="rounded-xl border bg-background p-4">
+              <Label htmlFor={`${id}-motivo`} className="text-base font-semibold">Motivo de la visita</Label>
+              <Input id={`${id}-motivo`} maxLength={255} autoComplete="off" placeholder="Dolor de cabeza desde hace una semana" className="mt-2 h-10" {...form.register("motivoConsulta")} />
+              <Label htmlFor={`${id}-enfermedad`} className="mt-4 block">Enfermedad actual</Label>
+              <Textarea id={`${id}-enfermedad`} placeholder="Cómo empezó, qué ha sentido y qué ha tomado" className="mt-2 min-h-24 resize-y" {...form.register("enfermedadActual")} />
+            </section>
+          ) : null}
+
+          {verSignos ? <SignosVitales form={form} anteriores={signosAnteriores} esBebe={esBebe} /> : null}
 
           <section className="rounded-xl border bg-background p-4">
             {verExamen ? (
@@ -363,6 +412,7 @@ export function ConsultaForm({
               className="mt-2 min-h-24 resize-y"
               {...form.register("diagnostico")}
             />
+            {verCodigos ? <DiagnosticosCie elegidos={diagnosticos} onAgregar={agregarDiagnostico} onQuitar={quitarDiagnostico} /> : null}
 
             {verObservaciones || verNotas ? (
               <div className="mt-4 grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(16rem,1fr))]">
@@ -449,6 +499,30 @@ export function ConsultaForm({
             puedeCrear={puedeRecetar && cita.estado !== "cancelada"}
             puedeAnular={puedeRecetar}
           />
+
+          <ExamenesConsulta
+            {...examenes}
+            citaId={cita.id}
+            medico={medico?.empleado ? `${medico.empleado.nombre} ${medico.empleado.apellido}` : ""}
+            diagnostico={diagnostico}
+            paciente={recetas.paciente}
+            clinica={recetas.clinica}
+            puedeCrear={puedeRecetar && cita.estado !== "cancelada"}
+            puedeAnular={puedeRecetar}
+          />
+
+          <ReferenciasConsulta
+            referencias={referencias}
+            citaId={cita.id}
+            medico={medico?.empleado ? `${medico.empleado.nombre} ${medico.empleado.apellido}` : ""}
+            paciente={recetas.paciente}
+            clinica={recetas.clinica}
+            puedeCrear={puedeRecetar && cita.estado !== "cancelada"}
+            puedeAnular={puedeRecetar}
+            borrador={() => ({ motivo: diagnostico.trim(), resumen: resumirCaso(form.getValues(), recetas.alergias?.texto ?? null) })}
+          />
+
+          <ProximoControl visita={visita} control={control} onCambio={(nuevo) => form.setValue("control", nuevo, { shouldDirty: true })} />
         </div>
 
         <CuentaConsulta

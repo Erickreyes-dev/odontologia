@@ -9,6 +9,8 @@ import { getServerTranslator } from "@/lib/i18n/settings";
 import type { NavSection } from "@/lib/navigation";
 import { prisma } from "@/lib/prisma";
 import { getTenantLogoBase64 } from "@/lib/tenant-branding";
+import { contarControlesPorLlamar } from "@/lib/controles-datos";
+import { getZonaClinica } from "@/lib/zona-clinica";
 
 /** Lo que espera respuesta en cada módulo. Solo se consulta lo que esta persona puede abrir. */
 async function getPendientes(tenantId: string | null | undefined, sections: NavSection[]): Promise<NavPendientes> {
@@ -16,13 +18,15 @@ async function getPendientes(tenantId: string | null | undefined, sections: NavS
   const puede = (key: NavSection["key"]) => sections.some((section) => section.key === key);
 
   try {
-    const [solicitudes, ordenes] = await Promise.all([
+    const [solicitudes, ordenes, controles] = await Promise.all([
       puede("agenda") ? prisma.solicitudCitaPublica.count({ where: { tenantId, ...solicitudSinResponder() } }) : 0,
       puede("cobros") ? contarPorCobrar(tenantId) : 0,
+      puede("pacientes") ? contarControlesPorLlamar(tenantId, await getZonaClinica()) : 0,
     ]);
     return {
       agenda: { total: solicitudes, labelKey: "nav.pendingRequests" },
       cobros: { total: ordenes, labelKey: "nav.pendingOrders" },
+      pacientes: { total: controles, labelKey: "nav.pendingControls" },
     };
   } catch (error) {
     // Un contador que falla no debe dejar a nadie sin menú.

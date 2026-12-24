@@ -108,7 +108,7 @@ export default async function ExpedienteClinicoPage(props: { params: Promise<{ i
         <Card>
           <CardHeader>
             <CardTitle>Enfermedad actual</CardTitle>
-            <CardDescription>Todos los campos son opcionales.</CardDescription>
+            <CardDescription>{odontologia ? "Todos los campos son opcionales." : "Es una sola para todo el expediente. Lo que cuenta en cada visita se anota en la consulta, y ahí no se borra lo anterior."}</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-2">
             <TextAreaField name="tiempoEnfermedad" label="Tiempo de enfermedad" value={expediente?.tiempoEnfermedad} />

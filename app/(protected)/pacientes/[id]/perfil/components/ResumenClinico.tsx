@@ -10,7 +10,7 @@ export function HistorialSignos({ citas }: { citas: CitaPerfil[] }) {
   const visitas = citas
     .flatMap(({ id, dia, consulta }) => (consulta && tieneSignos(consulta.signos) ? [{ id, dia, valores: new Map(describirSignos(consulta.signos)) }] : []))
     .slice(0, 12);
-  const columnas = ["Presión", "Pulso", "Respiraciones", "Temperatura", "Oxígeno", "Peso", "Talla", "IMC"].filter((columna) => visitas.some((visita) => visita.valores.has(columna)));
+  const columnas = ["Presión", "Pulso", "Respiraciones", "Temperatura", "Oxígeno", "Peso", "Talla", "IMC", "Perímetro cefálico"].filter((columna) => visitas.some((visita) => visita.valores.has(columna)));
   return (
     <Seccion titulo="Signos vitales">
       {visitas.length === 0 ? (
@@ -40,7 +40,7 @@ export function HistorialSignos({ citas }: { citas: CitaPerfil[] }) {
 }
 
 export function Diagnosticos({ citas }: { citas: CitaPerfil[] }) {
-  const filas = citas.filter((cita) => cita.consulta?.diagnostico?.trim());
+  const filas = citas.filter(({ consulta }) => consulta?.diagnostico?.trim() || consulta?.diagnosticos.length);
   return (
     <Seccion titulo="Diagnósticos">
       <Lista filas={filas} vacio="Todavía no tiene diagnósticos anotados." iniciales={5}>
@@ -48,8 +48,8 @@ export function Diagnosticos({ citas }: { citas: CitaPerfil[] }) {
           <>
             <p className="w-28 shrink-0 text-[15px] font-medium">{textoDia(cita.dia, "d MMM yyyy")}</p>
             <div data-no-auto-translate="true" className="!ml-0 min-w-0 flex-1 basis-52">
-              <p className="break-words text-[15px]">{cita.consulta?.diagnostico}</p>
-              <p className="text-sm text-muted-foreground">{cita.medico}</p>
+              <p className="break-words text-[15px]">{cita.consulta?.diagnostico?.trim() || cita.consulta?.diagnosticos.map(({ nombre }) => nombre).join(", ")}</p>
+              <p className="text-sm text-muted-foreground">{[cita.consulta?.diagnosticos.map(({ codigo }) => codigo).join(", "), cita.medico].filter(Boolean).join(" · ")}</p>
             </div>
           </>
         )}

@@ -11,6 +11,11 @@ import { Prisma } from '@/lib/generated/prisma';
 import { tenantWhere, withTenantData } from '@/lib/tenant-query';
 import { getSession } from '@/auth';
 import { getTenantContext } from '@/lib/tenant';
+import { constanciaSchema, esTipoConstancia, type ConstanciaGuardada, type DatosConstancia } from "@/lib/constancias";
+import { diaEnZona } from "@/lib/fecha-clinica";
+import { mensajeDeError } from "@/lib/mensaje-error";
+import { esMedicoActivo } from "@/lib/recetas-datos";
+import { getZonaClinica } from "@/lib/zona-clinica";
 
 function normalizeOptionalEmail(value?: string | null): string | null {
     if (value == null) return null;
@@ -409,149 +414,87 @@ export async function updatePaciente(id: string, data: Partial<Paciente>): Promi
 }
 
 
-export async function createConstanciaMedica({
-    pacienteId,
-    motivo,
-    diasReposo,
-}: {
-    pacienteId: string;
-    motivo: string;
-    diasReposo: number;
-}): Promise<{
-    success: boolean;
-    error?: string;
-    data?: {
-        id: string;
-        fechaGeneracion: Date;
-        pacienteNombre: string;
-        medicoNombre: string;
-        motivo: string;
-        diasReposo: number;
-    };
-}> {
+type ResultadoConstancia = { success: true; constancia: ConstanciaGuardada } | { success: false; error: string };
+
+const MEDICO_CONSTANCIA = { select: { numeroColegiado: true, profesion: { select: { nombre: true } }, empleado: { select: { nombre: true, apellido: true } } } } as const;
+
+/** Cada tipo guarda solo lo suyo: al cambiar de tipo, lo del anterior se borra. */
+const camposConstancia = (datos: DatosConstancia) => ({
+    tipo: datos.tipo,
+    motivo: datos.motivo,
+    diasReposo: datos.tipo === "reposo" ? datos.diasReposo : 0,
+    dia: datos.tipo === "asistencia" ? new Date(`${datos.dia}T00:00:00.000Z`) : null,
+    horaEntrada: datos.tipo === "asistencia" ? datos.horaEntrada : null,
+    horaSalida: datos.tipo === "asistencia" ? datos.horaSalida : null,
+});
+
+const buscarConstancias = async (filtro: { id: string } | { pacienteId: string }): Promise<ConstanciaGuardada[]> => {
+    const zona = await getZonaClinica();
+    const constancias = await prisma.constanciaMedica.findMany({
+        where: await tenantWhere<Prisma.ConstanciaMedicaWhereInput>(filtro),
+        include: { medico: MEDICO_CONSTANCIA },
+        orderBy: { fechaGeneracion: "desc" },
+    });
+    return constancias.map(({ id, fechaGeneracion, tipo, motivo, diasReposo, dia, horaEntrada, horaSalida, medico }) => ({
+        id, motivo, diasReposo, horaEntrada, horaSalida,
+        dia: diaEnZona(fechaGeneracion, zona),
+        tipo: esTipoConstancia(tipo) ? tipo : "reposo",
+        diaVisita: dia ? dia.toISOString().slice(0, 10) : null,
+        medico: `${medico.empleado.nombre} ${medico.empleado.apellido}`.trim(),
+        profesion: medico.profesion.nombre,
+        colegiado: medico.numeroColegiado,
+    }));
+};
+
+const noFutura = async (datos: DatosConstancia) => {
+    if (datos.tipo === "asistencia" && datos.dia > diaEnZona(new Date(), await getZonaClinica())) throw new Error("El día que vino todavía no llega. Revisa la fecha.");
+};
+
+/** Sale a nombre del médico que la hace. */
+export async function createConstanciaMedica(pacienteId: string, entrada: DatosConstancia): Promise<ResultadoConstancia> {
     try {
-  await requirePermission("editar_pacientes", "crear_pacientes");
-        const session = await getSession();
-        if (!session?.TenantId) {
-            return { success: false, error: 'No hay una sesión activa.' };
-        }
-
-        if (!session.IdEmpleado) {
-            return { success: false, error: 'El usuario activo no está asociado a un médico.' };
-        }
-
-        const motivoLimpio = motivo.trim();
-        if (!motivoLimpio) {
-            return { success: false, error: 'El motivo es requerido.' };
-        }
-
-        if (!Number.isInteger(diasReposo) || diasReposo < 1 || diasReposo > 365) {
-            return { success: false, error: 'Los días de reposo deben estar entre 1 y 365.' };
-        }
-
+        const session = await requirePermission("editar_pacientes", "crear_pacientes");
+        const datos = constanciaSchema.parse(entrada);
+        await noFutura(datos);
+        const { tenantId } = await getTenantContext();
         const [paciente, medico] = await Promise.all([
-            prisma.paciente.findFirst({
-                where: await tenantWhere<Prisma.PacienteWhereInput>({ id: pacienteId }),
-            }),
-            prisma.medico.findFirst({
-                where: {
-                    tenantId: session.TenantId,
-                    idEmpleado: session.IdEmpleado,
-                    activo: true,
-                },
-                include: {
-                    empleado: {
-                        select: {
-                            nombre: true,
-                            apellido: true,
-                        },
-                    },
-                },
-            }),
+            prisma.paciente.findFirst({ where: await tenantWhere<Prisma.PacienteWhereInput>({ id: String(pacienteId) }), select: { id: true } }),
+            prisma.medico.findFirst({ where: { tenantId, activo: true, empleado: { Usuarios: { is: { id: session.IdUser } } } }, select: { idEmpleado: true } }),
         ]);
-
-        if (!paciente) {
-            return { success: false, error: 'Paciente no encontrado en este tenant.' };
-        }
-
-        if (!medico) {
-            return { success: false, error: 'No se encontró un médico activo para esta sesión.' };
-        }
-
-        const constancia = await (prisma as any).constanciaMedica.create({
-            data: await withTenantData({
-                id: randomUUID(),
-                pacienteId: paciente.id,
-                medicoId: medico.idEmpleado,
-                motivo: motivoLimpio,
-                diasReposo,
-            }),
-        });
-
-        revalidatePath(`/pacientes/${pacienteId}/perfil`);
-
-        return {
-            success: true,
-            data: {
-                id: constancia.id,
-                fechaGeneracion: constancia.fechaGeneracion,
-                pacienteNombre: `${paciente.nombre} ${paciente.apellido}`.trim(),
-                medicoNombre: `${medico.empleado.nombre} ${medico.empleado.apellido}`.trim(),
-                motivo: constancia.motivo,
-                diasReposo: constancia.diasReposo,
-            },
-        };
+        if (!paciente) return { success: false, error: "El paciente ya no existe." };
+        if (!medico) return { success: false, error: "Solo un médico puede hacer constancias. Entra con el usuario del médico." };
+        const id = randomUUID();
+        await prisma.constanciaMedica.create({ data: { id, tenantId, pacienteId: paciente.id, medicoId: medico.idEmpleado, ...camposConstancia(datos) } });
+        revalidatePath(`/pacientes/${paciente.id}/perfil`);
+        const [constancia] = await buscarConstancias({ id });
+        return { success: true, constancia };
     } catch (error) {
-        console.error('Error al crear constancia médica:', error);
-        if (error instanceof Error) {
-            return { success: false, error: error.message };
-        }
-
-        return { success: false, error: 'Error desconocido al crear la constancia médica.' };
+        console.error("Error al crear constancia médica:", error);
+        return { success: false, error: mensajeDeError(error, "No se pudo guardar la constancia. Intenta de nuevo.") };
     }
 }
 
-export type ConstanciaMedicaResumen = {
-    id: string;
-    fechaGeneracion: Date;
-    motivo: string;
-    diasReposo: number;
-    medicoNombre: string;
-};
-
-export async function getConstanciasMedicasByPaciente(pacienteId: string): Promise<ConstanciaMedicaResumen[]> {
-  await requirePermission("ver_pacientes");
+export async function updateConstanciaMedica(constanciaId: string, entrada: DatosConstancia): Promise<ResultadoConstancia> {
     try {
-        if (!pacienteId) return [];
-
-        const records = await (prisma as any).constanciaMedica.findMany({
-            where: await tenantWhere<any>({ pacienteId }),
-            include: {
-                medico: {
-                    include: {
-                        empleado: {
-                            select: {
-                                nombre: true,
-                                apellido: true,
-                            },
-                        },
-                    },
-                },
-            },
-            orderBy: { fechaGeneracion: "desc" },
-        });
-
-        return records.map((record: any) => ({
-            id: record.id,
-            fechaGeneracion: record.fechaGeneracion,
-            motivo: record.motivo,
-            diasReposo: record.diasReposo,
-            medicoNombre: `${record.medico?.empleado?.nombre ?? ""} ${record.medico?.empleado?.apellido ?? ""}`.trim() || "No especificado",
-        }));
+        await requirePermission("editar_pacientes");
+        const datos = constanciaSchema.parse(entrada);
+        await noFutura(datos);
+        const previa = await prisma.constanciaMedica.findFirst({ where: await tenantWhere<Prisma.ConstanciaMedicaWhereInput>({ id: String(constanciaId) }), select: { id: true, pacienteId: true, tipo: true } });
+        if (!previa) return { success: false, error: "La constancia ya no existe." };
+        if (previa.tipo !== datos.tipo && !(await esMedicoActivo())) return { success: false, error: "Solo un médico puede cambiar el tipo de la constancia. Entra con el usuario del médico." };
+        await prisma.constanciaMedica.update({ where: { id: previa.id }, data: camposConstancia(datos) });
+        revalidatePath(`/pacientes/${previa.pacienteId}/perfil`);
+        const [constancia] = await buscarConstancias({ id: previa.id });
+        return { success: true, constancia };
     } catch (error) {
-        console.error("Error al obtener constancias médicas del paciente:", error);
-        return [];
+        console.error("Error al actualizar constancia médica:", error);
+        return { success: false, error: mensajeDeError(error, "No se pudo guardar la constancia. Intenta de nuevo.") };
     }
+}
+
+export async function getConstanciasMedicasByPaciente(pacienteId: string): Promise<ConstanciaGuardada[]> {
+    await requirePermission("ver_pacientes");
+    return buscarConstancias({ pacienteId });
 }
 
 export type ConsultaResumen = {
@@ -617,95 +560,6 @@ export async function getConsultasResumenByPaciente(pacienteId: string): Promise
     } catch (error) {
         console.error("Error al obtener consultas del paciente:", error);
         return [];
-    }
-}
-
-export async function updateConstanciaMedica({
-    constanciaId,
-    motivo,
-    diasReposo,
-}: {
-    constanciaId: string;
-    motivo: string;
-    diasReposo: number;
-}): Promise<{
-    success: boolean;
-    error?: string;
-    data?: {
-        id: string;
-        fechaGeneracion: Date;
-        pacienteNombre: string;
-        medicoNombre: string;
-        motivo: string;
-        diasReposo: number;
-    };
-}> {
-    try {
-  await requirePermission("editar_pacientes");
-        const motivoLimpio = motivo.trim();
-        if (!motivoLimpio) {
-            return { success: false, error: "El motivo es requerido." };
-        }
-
-        if (!Number.isInteger(diasReposo) || diasReposo < 1 || diasReposo > 365) {
-            return { success: false, error: "Los días de reposo deben estar entre 1 y 365." };
-        }
-
-        const constancia = await (prisma as any).constanciaMedica.findFirst({
-            where: await tenantWhere<any>({ id: constanciaId }),
-            include: {
-                paciente: {
-                    select: {
-                        id: true,
-                        nombre: true,
-                        apellido: true,
-                    },
-                },
-                medico: {
-                    include: {
-                        empleado: {
-                            select: {
-                                nombre: true,
-                                apellido: true,
-                            },
-                        },
-                    },
-                },
-            },
-        });
-
-        if (!constancia) {
-            return { success: false, error: "Constancia no encontrada." };
-        }
-
-        const updated = await (prisma as any).constanciaMedica.update({
-            where: { id: constancia.id },
-            data: {
-                motivo: motivoLimpio,
-                diasReposo,
-            },
-        });
-
-        revalidatePath(`/pacientes/${constancia.paciente.id}/perfil`);
-
-        return {
-            success: true,
-            data: {
-                id: updated.id,
-                fechaGeneracion: updated.fechaGeneracion,
-                pacienteNombre: `${constancia.paciente.nombre} ${constancia.paciente.apellido}`.trim(),
-                medicoNombre: `${constancia.medico?.empleado?.nombre ?? ""} ${constancia.medico?.empleado?.apellido ?? ""}`.trim() || "No especificado",
-                motivo: updated.motivo,
-                diasReposo: updated.diasReposo,
-            },
-        };
-    } catch (error) {
-        console.error("Error al actualizar constancia médica:", error);
-        if (error instanceof Error) {
-            return { success: false, error: error.message };
-        }
-
-        return { success: false, error: "Error desconocido al actualizar la constancia médica." };
     }
 }
 

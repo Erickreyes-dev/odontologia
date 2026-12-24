@@ -37,6 +37,7 @@ export const AJUSTES_GRUPOS: { titleKey: string; pages: NavPage[] }[] = [
       { titleKey: "sidebar.offices", url: "/consultorios", permiso: "ver_consultorios", descriptionKey: "settings.offices" },
       { titleKey: "sidebar.whatsapp", url: "/whatsapp", permiso: "editar_tenant", descriptionKey: "settings.whatsapp" },
       { titleKey: "sidebar.catalogs", url: "/mantenimiento/catalogos", permiso: "crear_pacientes", descriptionKey: "settings.catalogs" },
+      { titleKey: "nav.examList", url: "/mantenimiento/examenes", permiso: "crear_pacientes", descriptionKey: "settings.examList" },
       { titleKey: "sidebar.billing", url: "/billing", permiso: "ver_pagos", descriptionKey: "settings.billing" },
     ],
   },
@@ -77,7 +78,12 @@ export const NAV_SECTIONS: NavSection[] = [
     key: "pacientes",
     titleKey: "sidebar.patients",
     grupo: "diario",
-    pages: [{ titleKey: "sidebar.patients", url: "/pacientes", permiso: "ver_pacientes" }],
+    pages: [
+      { titleKey: "sidebar.patients", url: "/pacientes", permiso: "ver_pacientes" },
+      { titleKey: "nav.controls", url: "/controles", permiso: "ver_pacientes" },
+      { titleKey: "nav.pendingExams", url: "/examenes", permiso: "ver_pacientes" },
+      { titleKey: "nav.diagnoses", url: "/diagnosticos", permiso: "ver_pacientes" },
+    ],
   },
   {
     key: "tratamientos",

@@ -21,10 +21,12 @@ type Props = ComponentProps<typeof PerfilSecciones> & {
   vencido: number;
   proxima: CitaPerfil | null;
   ultima: CitaPerfil | null;
+  /** El día en que debe volver, si todavía no tiene cita. */
+  control: string | null;
 };
 
 /** Se arma en el navegador por lo mismo que Inicio: así siempre se actualiza al guardar algo en la misma página. */
-export function PerfilPaciente({ edad, alertas, debe, vencido, proxima, ultima, ...secciones }: Props) {
+export function PerfilPaciente({ edad, alertas, debe, vencido, proxima, ultima, control, ...secciones }: Props) {
   const { paciente, puede, hoy, planes } = secciones;
   const nombre = `${paciente.nombre} ${paciente.apellido}`;
   const planActivo = planes.find((plan) => plan.estado === "ACTIVO");
@@ -109,6 +111,7 @@ export function PerfilPaciente({ edad, alertas, debe, vencido, proxima, ultima, 
             <dt className="text-sm text-muted-foreground">Próxima cita</dt>
             <dd className={CIFRA}>{proxima ? `${proxima.dia === hoy ? "Hoy" : conMayuscula(textoDia(proxima.dia, "EEE d MMM"))}, ${hora12(proxima.hora)}` : "Sin agendar"}</dd>
             {proxima ? <dd className="truncate text-sm text-muted-foreground">{proxima.motivo || proxima.medico}</dd> : null}
+            {!proxima && control ? <dd className={cn("text-sm", control < hoy ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted-foreground")}>{control < hoy ? "Debió volver" : "Debe volver"} el {textoDia(control, "d MMM yyyy")}</dd> : null}
           </div>
           <div className="min-w-0">
             <dt className="text-sm text-muted-foreground">Última visita</dt>
