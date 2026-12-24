@@ -8,12 +8,7 @@ import { getEmpleados } from "../../empleados/actions";
 import { getProfesionesActivas } from "../../profesiones/actions";
 import { MedicoFormulario } from "../components/Form";
 
-export default async function CreateMedico(
-  props: {
-    searchParams?: Promise<{ fromSetup?: string }>;
-  }
-) {
-  const searchParams = await props.searchParams;
+export default async function CreateMedico() {
   const permisos = await getSessionPermisos();
 
   const session = await getSession();
@@ -61,7 +56,7 @@ export default async function CreateMedico(
         initialData={initialData}
         empleados={empleados}
         profesiones={profesiones}
-        redirectAfterSave={searchParams?.fromSetup ? "/configuracion-inicial" : "/medicos"}
+        redirectAfterSave="/medicos"
       />
     </div>
   );

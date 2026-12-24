@@ -1,6 +1,6 @@
 import { getSession } from "@/auth";
 import { AppSidebar } from "@/components/app-sidebar";
-import { InitialSetupGuard } from "@/components/initial-setup-guard";
+import { AvisoPrimerosPasos } from "@/components/aviso-primeros-pasos";
 import { SubscriptionAccessGuard } from "@/components/subscription-access-guard";
 import { TenantCurrencyProvider } from "@/components/tenant-currency";
 import { WhatsappWebProvider } from "@/components/whatsapp-web";
@@ -10,59 +10,13 @@ import { redirect } from "next/navigation";
 import { getQuickActionCatalogs } from "./quick-actions/actions";
 import { QuickActionsPopover } from "@/components/quick-actions-popover";
 import { prisma } from "@/lib/prisma";
+import { primerosPasos } from "@/lib/primeros-pasos";
 import { resolveTenantCurrency } from "@/lib/country-currency";
 import { resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { getServerTranslator } from "@/lib/i18n/settings";
 import { SectionTabs } from "@/components/section-tabs";
 import { getAllowedSections } from "@/lib/navigation";
 import { landingFont } from "@/app/(public)/components/landing/font";
-
-
-type InitialSetupState = {
-  puesto: boolean;
-  empleado: boolean;
-  profesion: boolean;
-  medico: boolean;
-  consultorio: boolean;
-  paciente: boolean;
-  servicio: boolean;
-  cita: boolean;
-  consulta: boolean;
-  ordenCobro: boolean;
-  pago: boolean;
-};
-
-function resolveInitialSetupState(counts: {
-  puestos: number;
-  empleados: number;
-  profesiones: number;
-  medicos: number;
-  consultorios: number;
-  pacientes: number;
-  servicios: number;
-  citas: number;
-  consultas: number;
-  ordenesCobro: number;
-  pagos: number;
-}): InitialSetupState {
-  return {
-    puesto: counts.puestos > 0,
-    empleado: counts.empleados > 0,
-    profesion: counts.profesiones > 0,
-    medico: counts.medicos > 0,
-    consultorio: counts.consultorios > 0,
-    paciente: counts.pacientes > 0,
-    servicio: counts.servicios > 0,
-    cita: counts.citas > 0,
-    consulta: counts.consultas > 0,
-    ordenCobro: counts.ordenesCobro > 0,
-    pago: counts.pagos > 0,
-  };
-}
-
-function isInitialSetupCompleted(state: InitialSetupState): boolean {
-  return Object.values(state).every(Boolean);
-}
 
 function calculateTrialDaysLeft(trialEndsAt?: Date | null): number {
   if (!trialEndsAt) return 0;
@@ -123,51 +77,8 @@ export default async function Layout({ children }: { children: React.ReactNode }
 
   const hasInactiveSubscription = Boolean(tenantPlan && effectiveStatus !== "vigente");
 
-  let isInitialSetupComplete = true;
-
-  if (sesion.TenantId) {
-    const [
-      puestosCount,
-      empleadosCount,
-      profesionesCount,
-      medicosCount,
-      consultoriosCount,
-      pacientesCount,
-      serviciosCount,
-      citasCount,
-      consultasCount,
-      ordenesCobroCount,
-      pagosCount,
-    ] = await Promise.all([
-      prisma.puesto.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.empleados.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.profesion.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.medico.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.consultorio.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.paciente.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.servicio.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.cita.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.consulta.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.ordenDeCobro.count({ where: { tenantId: sesion.TenantId } }),
-      prisma.pago.count({ where: { tenantId: sesion.TenantId } }),
-    ]);
-
-    const initialSetup = resolveInitialSetupState({
-      puestos: puestosCount,
-      empleados: empleadosCount,
-      profesiones: profesionesCount,
-      medicos: medicosCount,
-      consultorios: consultoriosCount,
-      pacientes: pacientesCount,
-      servicios: serviciosCount,
-      citas: citasCount,
-      consultas: consultasCount,
-      ordenesCobro: ordenesCobroCount,
-      pagos: pagosCount,
-    });
-
-    isInitialSetupComplete = isInitialSetupCompleted(initialSetup);
-  }
+  // Solo a quien puede completarlos; a los demás el recordatorio no les sirve.
+  const pasosPendientes = sesion.TenantId && sesion.Permiso?.includes("crear_medicos") ? (await primerosPasos(sesion.TenantId)).faltan : 0;
 
   const quickData = await getQuickActionCatalogs();
   const packageName = tenantPlan?.paquete?.nombre ?? tenantPlan?.plan ?? t("layout.noPackage");
@@ -201,19 +112,20 @@ export default async function Layout({ children }: { children: React.ReactNode }
             ) : null}
           </div>
         </div>
-        <InitialSetupGuard isSetupCompleted={isInitialSetupComplete}>
-          <SubscriptionAccessGuard
-            hasInactiveSubscription={hasInactiveSubscription}
-            effectiveStatus={effectiveStatus}
-            title={t("layout.subscriptionRequired")}
-            messageTemplate={t("layout.subscriptionMessage", { status: "{status}" })}
-            ctaLabel={t("layout.goBilling")}
-          >
-            <TenantCurrencyProvider currency={resolveTenantCurrency(tenantPlan)}>
-              <WhatsappWebProvider apiConectada={Boolean(tenantPlan?.whatsappConnections.length)}>{children}</WhatsappWebProvider>
-            </TenantCurrencyProvider>
-          </SubscriptionAccessGuard>
-        </InitialSetupGuard>
+        <SubscriptionAccessGuard
+          hasInactiveSubscription={hasInactiveSubscription}
+          effectiveStatus={effectiveStatus}
+          title={t("layout.subscriptionRequired")}
+          messageTemplate={t("layout.subscriptionMessage", { status: "{status}" })}
+          ctaLabel={t("layout.goBilling")}
+        >
+          <TenantCurrencyProvider currency={resolveTenantCurrency(tenantPlan)}>
+            <WhatsappWebProvider apiConectada={Boolean(tenantPlan?.whatsappConnections.length)}>
+              <AvisoPrimerosPasos faltan={pasosPendientes} />
+              {children}
+            </WhatsappWebProvider>
+          </TenantCurrencyProvider>
+        </SubscriptionAccessGuard>
       </main>
     </SidebarProvider>
   );

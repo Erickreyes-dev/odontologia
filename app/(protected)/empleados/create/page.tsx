@@ -7,12 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { getPuestosActivas } from "../../puestos/actions";
 import { EmpleadoFormulario } from "../components/Form"; // Asegúrate de que el formulario sea para Empleados
 
-export default async function Create(
-  props: {
-    searchParams?: Promise<{ fromSetup?: string }>;
-  }
-) {
-  const searchParams = await props.searchParams;
+export default async function Create() {
   const permisos = await getSessionPermisos();
   const sesion = await getSession();
 
@@ -32,7 +27,7 @@ export default async function Create(
 
   const puestosCount = await prisma.puesto.count({ where: { tenantId: sesion.TenantId } });
   if (puestosCount === 0) {
-    redirect("/configuracion-inicial");
+    redirect("/puestos/create");
   }
 
   // Determina qué lista de puestos cargar según el rol del usuario
@@ -68,7 +63,7 @@ export default async function Create(
         puestos={puestos || []}
         isUpdate={false} // Esto es para indicar que estamos creando, no actualizando
         initialData={initialData} // Datos iniciales para crear un nuevo empleado
-        redirectAfterSave={searchParams?.fromSetup ? "/configuracion-inicial" : "/empleados"}
+        redirectAfterSave="/empleados"
       />
     </div>
   );

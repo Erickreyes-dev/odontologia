@@ -200,13 +200,16 @@ export function BotonesPanel({ guardar, ocupado, onCancelar }: { guardar: string
   );
 }
 
-/** Ejecuta una acción del servidor, avisa cómo salió y actualiza la pantalla. Ignora los clics repetidos. */
+/**
+ * Ejecuta una acción del servidor, avisa cómo salió y actualiza la pantalla. Ignora los clics repetidos.
+ * Sin el texto `listo` no avisa del éxito: es para pantallas donde el resultado ya se ve.
+ */
 export function useAccion() {
   const router = useRouter();
   const enCurso = useRef(false);
   const [ocupado, setOcupado] = useState(false);
 
-  const ejecutar = async (accion: () => Promise<Resultado>, listo: string) => {
+  const ejecutar = async (accion: () => Promise<Resultado>, listo?: string) => {
     if (enCurso.current) return false;
     enCurso.current = true;
     setOcupado(true);
@@ -216,7 +219,7 @@ export function useAccion() {
         toast.error(resultado.error);
         return false;
       }
-      toast.success(listo);
+      if (listo) toast.success(listo);
       router.refresh();
       return true;
     } catch {

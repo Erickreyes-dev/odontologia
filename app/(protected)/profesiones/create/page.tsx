@@ -3,15 +3,9 @@ import HeaderComponent from "@/components/HeaderComponent";
 import NoAcceso from "@/components/noAccess";
 import {  ShieldPlus } from "lucide-react";
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
 import { ProfesionFormulario } from "../components/Form";
 
-export default async function Create(
-  props: {
-    searchParams?: Promise<{ fromSetup?: string }>;
-  }
-) {
-  const searchParams = await props.searchParams;
+export default async function Create() {
   const permisos = await getSessionPermisos();
 
   const session = await getSession();
@@ -20,11 +14,6 @@ export default async function Create(
     redirect("/login");
   }
   if (!session.TenantId) {
-    redirect("/configuracion-inicial");
-  }
-
-  const empleadosCount = await prisma.empleados.count({ where: { tenantId: session.TenantId } });
-  if (empleadosCount === 0) {
     redirect("/configuracion-inicial");
   }
 
@@ -51,7 +40,7 @@ export default async function Create(
       <ProfesionFormulario
         isUpdate={false}
         initialData={initialData}
-        redirectAfterSave={searchParams?.fromSetup ? "/configuracion-inicial" : "/profesiones"}
+        redirectAfterSave="/profesiones"
       />
     </div>
   );

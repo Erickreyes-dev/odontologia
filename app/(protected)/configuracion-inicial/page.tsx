@@ -1,229 +1,45 @@
-import { getSession } from "@/auth";
-import HeaderComponent from "@/components/HeaderComponent";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CheckCircle2, Circle, Route } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { getSession } from "@/auth";
+import NoAcceso from "@/components/noAccess";
+import { PaginaCatalogo } from "@/components/catalogo";
+import { Button } from "@/components/ui/button";
+import { primerosPasos } from "@/lib/primeros-pasos";
 import { prisma } from "@/lib/prisma";
+import { PrimerosPasos } from "./primeros-pasos";
 
-type SetupStep = {
-  key:
-    | "puesto"
-    | "empleado"
-    | "profesion"
-    | "medico"
-    | "consultorio"
-    | "paciente"
-    | "servicio"
-    | "cita"
-    | "consulta"
-    | "ordenCobro"
-    | "pago";
-  title: string;
-  description: string;
-  href: string;
-  completed: boolean;
-  locked: boolean;
-};
+const NECESARIOS = ["crear_medicos", "crear_empleados", "crear_consultorios", "crear_servicios"];
 
 export default async function ConfiguracionInicialPage() {
-
   const session = await getSession();
+  if (!session) redirect("/login");
+  if (!session.TenantId) redirect("/dashboard-admin");
+  if (!NECESARIOS.every((permiso) => session.Permiso?.includes(permiso))) return <NoAcceso />;
 
-  if (!session) {
-    redirect("/login");
-  }
-
-  if (!session.TenantId) {
-    return (
-      <div className="space-y-4">
-        <HeaderComponent
-          Icon={Route}
-          description="Estamos terminando de preparar tu clínica. Recarga la página en unos segundos."
-          screenName="Configuración inicial"
-        />
-      </div>
-    );
-  }
-
-  const [
-    puestosCount,
-    empleadosCount,
-    profesionesCount,
-    medicosCount,
-    consultoriosCount,
-    pacientesCount,
-    serviciosCount,
-    citasCount,
-    consultasCount,
-    ordenesCobroCount,
-    pagosCount,
-  ] = await Promise.all([
-    prisma.puesto.count({ where: { tenantId: session.TenantId } }),
-    prisma.empleados.count({ where: { tenantId: session.TenantId } }),
-    prisma.profesion.count({ where: { tenantId: session.TenantId } }),
-    prisma.medico.count({ where: { tenantId: session.TenantId } }),
-    prisma.consultorio.count({ where: { tenantId: session.TenantId } }),
-    prisma.paciente.count({ where: { tenantId: session.TenantId } }),
-    prisma.servicio.count({ where: { tenantId: session.TenantId } }),
-    prisma.cita.count({ where: { tenantId: session.TenantId } }),
-    prisma.consulta.count({ where: { tenantId: session.TenantId } }),
-    prisma.ordenDeCobro.count({ where: { tenantId: session.TenantId } }),
-    prisma.pago.count({ where: { tenantId: session.TenantId } }),
+  const [hecho, clinica] = await Promise.all([
+    primerosPasos(session.TenantId),
+    prisma.tenant.findUnique({ where: { id: session.TenantId }, select: { contactoNombre: true } }),
   ]);
-
-  const flags = {
-    puesto: puestosCount > 0,
-    empleado: empleadosCount > 0,
-    profesion: profesionesCount > 0,
-    medico: medicosCount > 0,
-    consultorio: consultoriosCount > 0,
-    paciente: pacientesCount > 0,
-    servicio: serviciosCount > 0,
-    cita: citasCount > 0,
-    consulta: consultasCount > 0,
-    ordenCobro: ordenesCobroCount > 0,
-    pago: pagosCount > 0,
-  };
-
-  const steps: SetupStep[] = [
-    {
-      key: "puesto",
-      title: "1. Crear puesto",
-      description: "Define el primer puesto para poder registrar empleados.",
-      href: "/puestos/create?fromSetup=1",
-      completed: flags.puesto,
-      locked: false,
-    },
-    {
-      key: "empleado",
-      title: "2. Crear empleado",
-      description: "Registra al primer colaborador de tu clínica.",
-      href: "/empleados/create?fromSetup=1",
-      completed: flags.empleado,
-      locked: !flags.puesto,
-    },
-    {
-      key: "profesion",
-      title: "3. Crear profesión",
-      description: "Agrega una profesión para asociarla al médico.",
-      href: "/profesiones/create?fromSetup=1",
-      completed: flags.profesion,
-      locked: !flags.empleado,
-    },
-    {
-      key: "medico",
-      title: "4. Crear médico",
-      description: "Asocia un empleado y su profesión para habilitar citas.",
-      href: "/medicos/create?fromSetup=1",
-      completed: flags.medico,
-      locked: !flags.profesion,
-    },
-    {
-      key: "consultorio",
-      title: "5. Crear consultorio",
-      description: "Define al menos un consultorio para habilitar el flujo clínico básico.",
-      href: "/consultorios/create?fromSetup=1",
-      completed: flags.consultorio,
-      locked: !flags.medico,
-    },
-    {
-      key: "paciente",
-      title: "6. Crear primer cliente (paciente)",
-      description: "Registra tu primer cliente para poder agendar una cita.",
-      href: "/pacientes/create",
-      completed: flags.paciente,
-      locked: !flags.consultorio,
-    },
-    {
-      key: "servicio",
-      title: "7. Crear primeros servicios",
-      description: "Crea al menos un servicio para usarlo en la consulta de prueba.",
-      href: "/servicios?nuevo=1",
-      completed: flags.servicio,
-      locked: !flags.paciente,
-    },
-    {
-      key: "cita",
-      title: "8. Crear primera cita",
-      description: "Agenda una cita de prueba para tu primer cliente.",
-      href: "/citas/create",
-      completed: flags.cita,
-      locked: !flags.servicio,
-    },
-    {
-      key: "consulta",
-      title: "9. Registrar consulta de prueba",
-      description: "Abre la cita creada y completa su consulta de prueba para finalizar el onboarding.",
-      href: "/citas",
-      completed: flags.consulta,
-      locked: !flags.cita,
-    },
-    {
-      key: "ordenCobro",
-      title: "10. Crear orden de cobro de ejemplo",
-      description: "Desde la consulta registrada, crea una orden de cobro para validar el flujo de facturación.",
-      href: "/pagos",
-      completed: flags.ordenCobro,
-      locked: !flags.consulta,
-    },
-    {
-      key: "pago",
-      title: "11. Registrar pago de la cita/consulta",
-      description: "Registra el pago de la orden para cerrar el ciclo de prueba completo.",
-      href: "/pagos",
-      completed: flags.pago,
-      locked: !flags.ordenCobro,
-    },
-  ];
-
-  const nextStep = steps.find((step) => !step.completed && !step.locked);
-  const setupCompleted = steps.every((step) => step.completed);
+  // Lo habitual son dos apellidos: con cuatro palabras, dos son nombres. La persona puede corregirlo.
+  const palabras = (clinica?.contactoNombre ?? "").trim().split(/\s+/);
+  const nombres = Math.max(1, Math.floor(palabras.length / 2));
 
   return (
-    <div className="space-y-4">
-      <HeaderComponent
-        Icon={Route}
-        description="Completa estos pasos iniciales en orden para empezar a registrar pacientes y citas."
-        screenName="Configuración inicial"
-      />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Flujo guiado de inicio</CardTitle>
-          <CardDescription>
-            Completa los 11 pasos. Cuando termines, podrás usar el sistema con normalidad.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {steps.map((step) => (
-            <div key={step.key} className="flex items-center justify-between rounded-lg border p-3">
-              <div className="flex items-start gap-3">
-                {step.completed ? (
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-600" />
-                ) : (
-                  <Circle className="mt-0.5 h-5 w-5 text-muted-foreground" />
-                )}
-                <div>
-                  <p className="font-medium">{step.title}</p>
-                  <p className="text-sm text-muted-foreground">{step.description}</p>
-                </div>
-              </div>
-
-              <Button asChild size="sm" disabled={step.locked}>
-                <Link href={step.href} prefetch={false}>{step.completed ? "Editar" : "Ir"}</Link>
-              </Button>
-            </div>
-          ))}
-
-          <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-            {setupCompleted
-              ? "✅ Configuración inicial completada. Ya puedes registrar pacientes y citas."
-              : `Siguiente paso recomendado: ${nextStep?.title ?? "Revisa los pasos pendientes"}.`}
+    <PaginaCatalogo>
+      <div className="mx-auto max-w-2xl">
+        <h1 className="font-[family-name:var(--font-landing)] text-2xl font-semibold tracking-tight">
+          {hecho.faltan ? "Prepara tu clínica en 3 pasos" : "Primeros pasos"}
+        </h1>
+        {hecho.faltan ? (
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-muted-foreground">Es lo que hace falta para agendar tu primera cita.</p>
+            <Button asChild variant="link" className="h-auto p-0">
+              <Link href="/dashboard">Lo hago después</Link>
+            </Button>
           </div>
-        </CardContent>
-      </Card>
-    </div>
+        ) : null}
+        <PrimerosPasos hecho={hecho} sugerido={{ nombre: palabras.slice(0, nombres).join(" "), apellido: palabras.slice(nombres).join(" ") }} />
+      </div>
+    </PaginaCatalogo>
   );
 }
