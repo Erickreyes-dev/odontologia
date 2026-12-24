@@ -79,7 +79,7 @@ export async function avisarPagoConfirmado(tenantId: string, correoFactura: stri
       from: '"MediSoftCore" <sistema@medisoftcore.com>',
       subject: "Tu pago quedó confirmado",
       maxIntentos: 1,
-      html: correoPagoConfirmado({
+      ...correoPagoConfirmado({
         clinica: clinica.nombre,
         plan: clinica.plan,
         hasta: textoDia(diaEnZona(hasta, zonaHorariaDePais(clinica.paisCodigo)), "d 'de' MMMM 'de' yyyy"),

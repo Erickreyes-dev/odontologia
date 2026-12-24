@@ -16,9 +16,9 @@ import { tenantWhere } from "@/lib/tenant-query";
 import { mensajeDeError } from "@/lib/mensaje-error";
 import { getTenantContext } from "@/lib/tenant";
 import { EmailService } from "@/lib/sendEmail";
-import { generatePlanEmailHtml } from "@/lib/templates/clinical-notifications";
-import { getTenantEmailBranding } from "@/lib/tenant-branding";
-import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-mailer";
+import { correoPlan } from "@/lib/templates/clinica";
+import { diaEnZona, textoDia } from "@/lib/fecha-clinica";
+import { getMarcaClinica } from "@/lib/tenant-branding";
 
 type EtapaDatos = NonNullable<PlanTratamiento["etapas"]>[number];
 
@@ -430,6 +430,7 @@ async function enviarCorreoPlan(id: string): Promise<{ success: true } | { succe
       where: await tenantWhere<Prisma.PlanTratamientoWhereInput>({ id }),
       include: {
         paciente: { select: { nombre: true, apellido: true, correo: true } },
+        medicoResponsable: { select: { empleado: { select: { nombre: true, apellido: true } } } },
         etapas: { select: { nombre: true }, orderBy: { orden: "asc" } },
       },
     });
@@ -439,23 +440,21 @@ async function enviarCorreoPlan(id: string): Promise<{ success: true } | { succe
       return { success: false, error: "El paciente no tiene correo registrado para enviar el plan." };
     }
 
-    const doctorName = await resolveDoctorSenderName();
-    const { clinicLogoBase64, tenantName } = await getTenantEmailBranding();
-    const emailService = new EmailService();
+    const medico = plan.medicoResponsable?.empleado;
+    const { marca, envio, zona } = await getMarcaClinica((await getTenantContext()).tenantId);
 
-    await emailService.sendMail({
+    await new EmailService().sendMail({
+      ...envio,
       to: plan.paciente.correo,
-      from: buildDoctorFromAddress(doctorName),
-      subject: `Plan de tratamiento - Dr(a). ${doctorName}`,
-      html: generatePlanEmailHtml({
-        pacienteNombre: `${plan.paciente.nombre} ${plan.paciente.apellido}`,
-        medicoNombre: doctorName,
-        planNombre: plan.nombre,
-        fechaInicio: plan.fechaInicio,
-        estado: plan.estado,
+      subject: `Tu plan de tratamiento en ${marca.nombre}`,
+      maxIntentos: 2,
+      ...correoPlan({
+        marca,
+        paciente: `${plan.paciente.nombre} ${plan.paciente.apellido}`,
+        plan: plan.nombre,
+        inicio: textoDia(diaEnZona(plan.fechaInicio, zona), "d 'de' MMMM 'de' yyyy"),
+        medico: medico ? `${medico.nombre} ${medico.apellido}` : null,
         etapas: plan.etapas.map((etapa) => etapa.nombre),
-        clinicLogoBase64,
-        tenantName,
       }),
     });
 

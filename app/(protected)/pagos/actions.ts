@@ -20,9 +20,9 @@ import { tenantWhere, withTenantData } from "@/lib/tenant-query";
 import { Prisma } from "@/lib/generated/prisma";
 import { getSession, getSessionPermisos } from "@/auth";
 import { EmailService } from "@/lib/sendEmail";
-import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-mailer";
-import { generatePagoEmailHtml } from "@/lib/templates/clinical-notifications";
-import { getTenantEmailBranding } from "@/lib/tenant-branding";
+import { correoPago } from "@/lib/templates/clinica";
+import { conMayuscula, diaEnZona, hora12, horaEnZona, textoDia } from "@/lib/fecha-clinica";
+import { getMarcaClinica } from "@/lib/tenant-branding";
 import { formatWhatsappDate, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 import { quitarIngresos, syncIngresoFromPago } from "@/lib/accounting/sync";
 import { mensajeDeError } from "@/lib/mensaje-error";
@@ -957,6 +957,7 @@ export async function sendPagoEmail(
             paciente: { select: { nombre: true, apellido: true, correo: true } },
           },
         },
+        recibo: { select: { numero: true } },
       },
     });
 
@@ -966,24 +967,22 @@ export async function sendPagoEmail(
       return { success: false, error: "El paciente no tiene correo registrado para enviar el pago." };
     }
 
-    const doctorName = await resolveDoctorSenderName();
-    const { clinicLogoBase64, tenantName } = await getTenantEmailBranding();
-    const emailService = new EmailService();
+    const { marca, envio, zona } = await getMarcaClinica((await getTenantContext()).tenantId);
 
-    await emailService.sendMail({
+    await new EmailService().sendMail({
+      ...envio,
       to: paciente.correo,
-      from: buildDoctorFromAddress(doctorName),
-      subject: `Confirmación de pago - Dr(a). ${doctorName}`,
-      html: generatePagoEmailHtml({
-        pacienteNombre: `${paciente.nombre} ${paciente.apellido}`,
-        medicoNombre: doctorName,
-        fechaPago: pago.fechaPago,
-        monto: Number(pago.monto),
-        currency: await getTenantCurrency(pago.tenantId),
+      subject: `Recibimos tu pago en ${marca.nombre}`,
+      maxIntentos: 2,
+      ...correoPago({
+        marca,
+        paciente: `${paciente.nombre} ${paciente.apellido}`,
+        monto: formatMoneyAmount(Number(pago.monto), await getTenantCurrency(pago.tenantId)),
+        concepto: pago.ordenCobro.concepto,
+        fecha: `${conMayuscula(textoDia(diaEnZona(pago.fechaPago, zona), "EEEE d 'de' MMMM"))}, ${hora12(horaEnZona(pago.fechaPago, zona))}`,
         metodo: getMetodoPagoLabel(pago.metodo),
         referencia: pago.referencia,
-        clinicLogoBase64,
-        tenantName,
+        recibo: pago.recibo?.numero,
       }),
     });
 

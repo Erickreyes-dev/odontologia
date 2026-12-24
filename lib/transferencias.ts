@@ -8,6 +8,7 @@ import type { CuentaBancaria, Prisma } from "@/lib/generated/prisma";
 import { prismaSinBitacora as db } from "@/lib/prisma";
 import { deleteTenantFileFromS3 } from "@/lib/s3";
 import { EmailService } from "@/lib/sendEmail";
+import type { CorreoArmado } from "@/lib/templates/marco";
 import { correoTransferenciaNueva, correoTransferenciaRecibida } from "@/lib/templates/suscripcion";
 import { buildTenantPublicUrl } from "@/lib/tenant-url";
 import { zonaHorariaDePais } from "@/lib/zona-horaria";
@@ -162,8 +163,8 @@ async function sitioAdministrador() {
   return (await db.rol.findFirst({ where: { nombre: "OwnerPlatform", activo: true, tenant: { activo: true } }, select: { tenant: { select: campos } } }))?.tenant ?? null;
 }
 
-export function enviar(para: string, asunto: string, html: string) {
+export function enviar(para: string, asunto: string, correo: CorreoArmado) {
   new EmailService()
-    .sendMail({ to: para, from: '"MediSoftCore" <sistema@medisoftcore.com>', subject: asunto, html, maxIntentos: 2 })
+    .sendMail({ to: para, from: '"MediSoftCore" <sistema@medisoftcore.com>', subject: asunto, ...correo, maxIntentos: 2 })
     .catch((error) => console.error(`No salió el correo "${asunto.split(":")[0]}":`, (error as { code?: string })?.code ?? "error de correo"));
 }

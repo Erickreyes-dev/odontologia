@@ -8,7 +8,7 @@ import { solicitudSinResponder } from "@/lib/solicitudes";
 import { getServerTranslator } from "@/lib/i18n/settings";
 import type { NavSection } from "@/lib/navigation";
 import { prisma } from "@/lib/prisma";
-import { getTenantLogoBase64 } from "@/lib/tenant-branding";
+import { getTenantLogoUrl } from "@/lib/tenant-branding";
 import { contarControlesPorLlamar } from "@/lib/controles-datos";
 import { getZonaClinica } from "@/lib/zona-clinica";
 
@@ -46,7 +46,7 @@ export async function AppSidebar({
 }) {
   const [{ t }, logo, pendientes] = await Promise.all([
     getServerTranslator(),
-    getTenantLogoBase64(),
+    getTenantLogoUrl(),
     getPendientes(usuario.TenantId, sections),
   ]);
   const nombre = usuario.TenantNombre || usuario.TenantSlug || t("sidebar.workspaceDefault");

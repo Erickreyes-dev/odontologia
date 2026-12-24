@@ -3,14 +3,14 @@
 import { requirePermission } from "@/lib/authz";
 import { esPermisoDelSitio } from "@/lib/plataforma";
 import { prisma } from "@/lib/prisma";
-import { EmailService, MailPayload } from "@/lib/sendEmail";
-import { generateUserCreatedEmailHtml } from "@/lib/templates/createUserEmail";
+import { EmailService } from "@/lib/sendEmail";
+import { correoCuentaCreada } from "@/lib/templates/clinica";
 import bcrypt from "bcryptjs";
 import { randomBytes, randomUUID } from "crypto";
 import { Usuario } from "./schema";
 import { Prisma } from "@/lib/generated/prisma";
 import { tenantWhere, withTenantData } from "@/lib/tenant-query";
-import { getTenantEmailBranding } from "@/lib/tenant-branding";
+import { getMarcaClinica } from "@/lib/tenant-branding";
 import { getSession } from "@/auth";
 import { buildTenantLoginUrl } from "@/lib/tenant-url";
 
@@ -168,33 +168,23 @@ export async function createUsuario(data: Usuario): Promise<Usuario> {
       data: { correo: empleado.correo },
     });
 
-    // 5️⃣ Construir payload del correo usando sólo la plantilla HTML
-    const { clinicLogoBase64, tenantName } = await getTenantEmailBranding();
-
-    const loginUrl = session.TenantSlug ? buildTenantLoginUrl(session.TenantSlug) : undefined;
-    const html = generateUserCreatedEmailHtml(
-      `${empleado.nombre} ${empleado.apellido}`,
-      data.usuario,
-      tempPassword,
-      {
-        clinicLogoBase64,
-        clinicName: tenantName,
-        loginUrl,
-      },
-    );
-
-    const mailPayload: MailPayload = {
-      to: empleado.correo,
-      subject: "Cuenta creada: contraseña temporal",
-      html, // Sólo HTML de la plantilla, sin texto adicional
-    };
-
+    // 5️⃣ Enviar el usuario y la contraseña temporal
     try {
-      const emailService = new EmailService();
-      await emailService.sendMail(mailPayload);
+      const { marca, envio } = await getMarcaClinica(session.TenantId);
+      await new EmailService().sendMail({
+        ...envio,
+        to: empleado.correo,
+        subject: `Tu cuenta en ${marca.nombre}`,
+        ...correoCuentaCreada({
+          marca,
+          nombre: `${empleado.nombre} ${empleado.apellido}`,
+          usuario: usuarioNormalizado,
+          contrasena: tempPassword,
+          enlace: session.TenantSlug ? buildTenantLoginUrl(session.TenantSlug) : undefined,
+        }),
+      });
     } catch (err) {
       console.error("Error enviando correo al empleado:", err);
-      // Opcional: manejar reintento o registro de fallo
     }
   }
 

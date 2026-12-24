@@ -67,7 +67,7 @@ export async function avisarVencimientos(ahora = new Date()): Promise<number> {
         to: para,
         from: '"MediSoftCore" <sistema@medisoftcore.com>',
         subject: enPrueba ? `Tu prueba de MediSoftCore termina ${cuando}` : `Tu suscripción a MediSoftCore vence ${cuando}`,
-        html: correoVencimiento({ clinica: clinica.nombre, cuando, fecha: textoDia(diaEnZona(vence, zona), "d 'de' MMMM"), enPrueba, enlace: `${buildTenantPublicUrl(clinica.slug)}/billing` }),
+        ...correoVencimiento({ clinica: clinica.nombre, cuando, fecha: textoDia(diaEnZona(vence, zona), "d 'de' MMMM"), enPrueba, enlace: `${buildTenantPublicUrl(clinica.slug)}/billing` }),
       });
       intentos.delete(clave);
       enviados += 1;

@@ -1,8 +1,9 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { EmailService, MailPayload } from "@/lib/sendEmail";
-import { generatePasswordResetEmailHtml } from "@/lib/templates/forgoutPassword";
+import { EmailService } from "@/lib/sendEmail";
+import { correoContrasena } from "@/lib/templates/clinica";
+import { getMarcaClinica } from "@/lib/tenant-branding";
 import bcrypt from "bcryptjs";
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { addHours, isAfter } from "date-fns";
@@ -58,7 +59,7 @@ export async function requestPasswordReset(username: string): Promise<void> {
         },
         include: {
             Empleados: { select: { correo: true, nombre: true, apellido: true } },
-            tenant: { select: { nombre: true, slug: true } },
+            tenant: { select: { id: true, slug: true } },
         },
         take: 6,
     });
@@ -75,18 +76,13 @@ export async function requestPasswordReset(username: string): Promise<void> {
         });
 
         const nombre = cuenta.Empleados ? `${cuenta.Empleados.nombre} ${cuenta.Empleados.apellido}` : cuenta.usuario;
-        const mensaje: MailPayload = {
-            to: correo,
-            subject: "Restablecer contraseña",
-            html: generatePasswordResetEmailHtml(nombre, `${buildTenantPublicUrl(cuenta.tenant.slug)}/forgot-password?token=${token}`, {
-                clinicLogoBase64: null,
-                clinicName: cuenta.tenant.nombre,
-            }),
-        };
+        const enlace = `${buildTenantPublicUrl(cuenta.tenant.slug)}/forgot-password?token=${token}`;
+        const { id: tenantId } = cuenta.tenant;
         // Después de responder: lo que tarda el envío delataría que la cuenta existe.
         after(async () => {
             try {
-                await new EmailService().sendMail(mensaje);
+                const { marca, envio } = await getMarcaClinica(tenantId);
+                await new EmailService().sendMail({ ...envio, to: correo, subject: "Crea una contraseña nueva", ...correoContrasena({ marca, nombre, enlace }) });
             } catch (error) {
                 console.error("Error enviando correo de restablecimiento:", error);
             }

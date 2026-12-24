@@ -2,7 +2,8 @@ import { conMayuscula, diaEnZona, hora12, horaEnZona, textoDia } from "@/lib/fec
 import { prismaSinBitacora as db } from "@/lib/prisma";
 import { cadaTanto } from "@/lib/reloj";
 import { EmailService } from "@/lib/sendEmail";
-import { generateAppointmentReminderEmailHtml } from "@/lib/templates/clinical-notifications";
+import { correoRecordatorio } from "@/lib/templates/clinica";
+import { getMarcaClinica } from "@/lib/tenant-branding";
 import { resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { zonaHorariaDePais } from "@/lib/zona-horaria";
 
@@ -38,7 +39,7 @@ export async function enviarRecordatorios(ahora = new Date()): Promise<number> {
       medico: { select: { empleado: { select: { nombre: true, apellido: true } } } },
       consultorio: { select: { nombre: true } },
       tenant: {
-        select: { nombre: true, telefono: true, contactoCorreo: true, paisCodigo: true, activo: true, trialEndsAt: true, fechaExpiracion: true, proximoPago: true },
+        select: { id: true, paisCodigo: true, activo: true, trialEndsAt: true, fechaExpiracion: true, proximoPago: true },
       },
     },
     orderBy: { fechaHora: "asc" },
@@ -63,23 +64,22 @@ export async function enviarRecordatorios(ahora = new Date()): Promise<number> {
     });
     if (count === 0) continue;
 
-    const clinica = cita.tenant.nombre.trim();
     const { empleado } = cita.medico;
     const dia = conMayuscula(textoDia(diaEnZona(cita.fechaHora, zona), "EEEE d 'de' MMMM"));
     try {
       correo ??= new EmailService();
+      const { marca, envio } = await getMarcaClinica(cita.tenant.id);
       await correo.sendMail({
+        ...envio,
         to: para,
-        from: `"${clinica.replace(/["\\\r\n]/g, "")}" <sistema@medisoftcore.com>`,
-        replyTo: cita.tenant.contactoCorreo ?? undefined,
-        subject: `Recordatorio de tu cita en ${clinica.replace(/[\r\n]+/g, " ")}`,
-        html: generateAppointmentReminderEmailHtml({
-          tenantName: clinica,
-          telefono: cita.tenant.telefono,
-          pacienteNombre: `${cita.paciente.nombre} ${cita.paciente.apellido}`,
-          medicoNombre: `${empleado.nombre} ${empleado.apellido}`,
-          consultorioNombre: cita.consultorio.nombre,
-          fecha: `${dia}, ${hora12(horaEnZona(cita.fechaHora, zona))}`,
+        subject: `Recordatorio de tu cita en ${marca.nombre}`,
+        ...correoRecordatorio({
+          marca,
+          paciente: `${cita.paciente.nombre} ${cita.paciente.apellido}`,
+          dia,
+          hora: hora12(horaEnZona(cita.fechaHora, zona)),
+          medico: `${empleado.nombre} ${empleado.apellido}`,
+          consultorio: cita.consultorio.nombre,
         }),
       });
       intentos.delete(cita.id);

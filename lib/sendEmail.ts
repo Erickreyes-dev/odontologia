@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // services/email.ts (o donde lo tengas)
-import nodemailer from "nodemailer";
+import nodemailer, { type SendMailOptions } from "nodemailer";
 
 function sleep(ms: number) {
     return new Promise<void>(res => setTimeout(res, ms));
@@ -35,6 +35,7 @@ export interface MailPayload {
     text?: string;
     from?: string;
     replyTo?: string;
+    attachments?: SendMailOptions["attachments"];
     /** Cuántas veces insistir si el servidor de correo está ocupado. Bajo cuando alguien espera en pantalla. */
     maxIntentos?: number;
 }
@@ -71,6 +72,7 @@ export class EmailService {
                     subject: payload.subject,
                     html: payload.html,
                     text: payload.text,
+                    attachments: payload.attachments,
                 });
                 // si llegamos acá, OK
                 return;

@@ -10,8 +10,7 @@ import { anotarIntento, limitePorDireccion, minutosDeEspera } from "@/lib/intent
 import { prisma } from "@/lib/prisma";
 import { EmailService } from "@/lib/sendEmail";
 import { iniciarSesionDe } from "@/lib/session";
-import { generateRootTenantRegistrationNotificationHtml } from "@/lib/templates/rootTenantRegistrationNotificationEmail";
-import { generateRegistrationVerificationEmailHtml } from "@/lib/templates/verifyRegistrationEmail";
+import { correoClinicaNueva, correoConfirmarRegistro } from "@/lib/templates/suscripcion";
 import { buildTenantPublicUrl, origenConfiable } from "@/lib/tenant-url";
 
 const HORAS_DEL_ENLACE = 2;
@@ -65,8 +64,7 @@ export async function requestEmailRegistrationVerification(contacto: { correo: s
     await new EmailService().sendMail({
       to: correo,
       subject: "Confirma tu correo para crear tu clínica",
-      html: generateRegistrationVerificationEmailHtml(correo, enlace),
-      text: `Confirma tu correo para terminar de crear tu clínica: ${enlace}`,
+      ...correoConfirmarRegistro(correo, enlace),
       maxIntentos: 2,
     });
   } catch (error) {
@@ -148,17 +146,17 @@ function avisarAlSitio(clinica: string, slug: string, nombre: string, correo: st
     .sendMail({
       to: destino,
       subject: `Nueva clínica registrada: ${clinica}`,
-      html: generateRootTenantRegistrationNotificationHtml({
-        consultorioNombre: clinica,
-        tenantSlug: slug,
-        contactoNombre: nombre,
-        contactoCorreo: correo,
-        planNombre: plan,
+      replyTo: correo,
+      ...correoClinicaNueva({
+        clinica,
+        direccion: buildTenantPublicUrl(slug).replace(/^https?:\/\//, ""),
+        contacto: nombre,
+        correo,
+        plan,
         especialidad: datos.odontologia ? "Odontología" : "Consulta general",
-        teamSize: datos.teamSize,
-        paisCodigo: datos.paisCodigo,
+        equipo: datos.teamSize,
+        pais: datos.paisCodigo,
       }),
-      text: `Nueva clínica: ${clinica} (${slug}). Contacto: ${nombre} <${correo}>. Plan: ${plan}.`,
     })
     .catch((error) => console.error("No se pudo avisar del registro de la clínica:", error));
 }

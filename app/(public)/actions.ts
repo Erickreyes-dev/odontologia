@@ -5,8 +5,11 @@
 import { EmailService } from "@/lib/sendEmail";
 import { prisma } from "@/lib/prisma";
 import { headers } from "next/headers";
-import { generatePublicAppointmentRequestEmailHtml } from "@/lib/templates/clinical-notifications";
-import { escaparHtml } from "@/lib/escapar-html";
+import { textoDia } from "@/lib/fecha-clinica";
+import { correoSolicitudCita } from "@/lib/templates/clinica";
+import { correoSolicitudAcceso } from "@/lib/templates/suscripcion";
+import { getMarcaClinica } from "@/lib/tenant-branding";
+import { buildTenantPublicUrl } from "@/lib/tenant-url";
 import { anotarIntento, limitePorDireccion, minutosDeEspera } from "@/lib/intentos";
 import { requestPasswordReset } from "./forgot-password/actions";
 
@@ -69,13 +72,8 @@ export async function requestAccessAction(_: RequestAccessFormState, formData: F
     await emailService.sendMail({
       to: "erickjosepineda33@gmail.com",
       subject: "Nueva solicitud de acceso desde landing page",
-      text: `Nombre: ${cleanName}\nCorreo: ${cleanEmail}\nTeléfono: ${cleanPhone}`,
-      html: `
-        <h2>Nueva solicitud de acceso</h2>
-        <p><strong>Nombre:</strong> ${escaparHtml(cleanName)}</p>
-        <p><strong>Correo:</strong> ${escaparHtml(cleanEmail)}</p>
-        <p><strong>Teléfono:</strong> ${escaparHtml(cleanPhone)}</p>
-      `,
+      replyTo: cleanEmail,
+      ...correoSolicitudAcceso({ nombre: cleanName, correo: cleanEmail, telefono: cleanPhone }),
     });
 
     return {
@@ -163,7 +161,6 @@ export async function requestTenantAppointmentAction(
         id: true,
         nombre: true,
         contactoCorreo: true,
-        logoPath: true,
       },
     });
 
@@ -192,34 +189,21 @@ export async function requestTenantAppointmentAction(
       };
     }
 
-    const formattedDate = selectedDate.toLocaleDateString("es-HN", {
-      weekday: "long",
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-
-    const emailService = new EmailService();
-
     try {
-      await emailService.sendMail({
+      const { marca, envio } = await getMarcaClinica(tenant.id);
+      await new EmailService().sendMail({
+        ...envio,
         to: tenant.contactoCorreo,
-        subject: `Nueva solicitud de cita - ${tenant.nombre}`,
-        text: `Se registró una nueva solicitud de cita.
-
-Fecha solicitada: ${formattedDate}
-Nombre: ${cleanNombre}
-Correo: ${cleanEmail}
-Teléfono: ${cleanTelefono}
-Motivo: ${cleanMotivo}`,
-        html: generatePublicAppointmentRequestEmailHtml({
-          clinicLogoBase64: null,
-          clinicName: tenant.nombre,
-          nombrePaciente: cleanNombre,
-          correoPaciente: cleanEmail,
-          telefonoPaciente: cleanTelefono,
+        replyTo: cleanEmail,
+        subject: `${cleanNombre} pide una cita`,
+        ...correoSolicitudCita({
+          marca,
+          paciente: cleanNombre,
+          fecha: textoDia(appointmentDate, "EEEE d 'de' MMMM"),
+          telefono: cleanTelefono,
+          correo: cleanEmail,
           motivo: cleanMotivo,
-          fechaSolicitada: selectedDate,
+          enlace: `${buildTenantPublicUrl(tenantSlug)}/reservaciones-citas`,
         }),
       });
     } catch (mailError) {

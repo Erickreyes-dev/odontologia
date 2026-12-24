@@ -9,9 +9,10 @@ import { Cita, CitaSchema, ESTADOS_CITA } from "./schema";
 import { Prisma } from "@/lib/generated/prisma";
 import { tenantWhere } from "@/lib/tenant-query";
 import { EmailService } from "@/lib/sendEmail";
-import { generateAppointmentEmailHtml } from "@/lib/templates/clinical-notifications";
-import { getTenantEmailBranding } from "@/lib/tenant-branding";
-import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-mailer";
+import { correoCita } from "@/lib/templates/clinica";
+import { conMayuscula, diaEnZona, hora12, horaEnZona, textoDia } from "@/lib/fecha-clinica";
+import { getTenantContext } from "@/lib/tenant";
+import { getMarcaClinica } from "@/lib/tenant-branding";
 import { formatWhatsappDate, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 
 const esEstadoCita = (estado: string) => ESTADOS_CITA.some(({ value }) => value === estado);
@@ -314,23 +315,23 @@ export async function sendCitaEmail(
       return { success: false, error: "El paciente no tiene correo registrado para enviar la cita." };
     }
 
-    const doctorName = `${cita.medico?.empleado?.nombre ?? ""} ${cita.medico?.empleado?.apellido ?? ""}`.trim() || await resolveDoctorSenderName();
-    const { clinicLogoBase64, tenantName } = await getTenantEmailBranding();
-    const emailService = new EmailService();
+    const { empleado } = cita.medico;
+    const { marca, envio, zona } = await getMarcaClinica((await getTenantContext()).tenantId);
 
-    await emailService.sendMail({
+    await new EmailService().sendMail({
+      ...envio,
       to: cita.paciente.correo,
-      from: buildDoctorFromAddress(doctorName),
-      subject: `Confirmación de cita - Dr(a). ${doctorName}`,
-      html: generateAppointmentEmailHtml({
-        pacienteNombre: `${cita.paciente.nombre} ${cita.paciente.apellido}`,
-        medicoNombre: doctorName,
-        consultorioNombre: cita.consultorio.nombre,
-        fechaHora: new Date(cita.fechaHora),
+      subject: `Tu cita en ${marca.nombre}`,
+      maxIntentos: 2,
+      ...correoCita({
+        marca,
+        paciente: `${cita.paciente.nombre} ${cita.paciente.apellido}`,
+        dia: conMayuscula(textoDia(diaEnZona(cita.fechaHora, zona), "EEEE d 'de' MMMM")),
+        hora: hora12(horaEnZona(cita.fechaHora, zona)),
+        medico: `${empleado.nombre} ${empleado.apellido}`,
+        consultorio: cita.consultorio.nombre,
         motivo: cita.motivo,
         observacion: cita.observacion,
-        clinicLogoBase64,
-        tenantName,
       }),
     });
 

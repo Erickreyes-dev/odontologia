@@ -10,9 +10,9 @@ import { tenantWhere } from "@/lib/tenant-query";
 import { mensajeDeError } from "@/lib/mensaje-error";
 import { getTenantContext } from "@/lib/tenant";
 import { EmailService } from "@/lib/sendEmail";
-import { generateCotizacionEmailHtml } from "@/lib/templates/clinical-notifications";
-import { getTenantEmailBranding } from "@/lib/tenant-branding";
-import { buildDoctorFromAddress, resolveDoctorSenderName } from "@/lib/doctor-mailer";
+import { correoCotizacion } from "@/lib/templates/clinica";
+import { diaEnZona, textoDia } from "@/lib/fecha-clinica";
+import { getMarcaClinica } from "@/lib/tenant-branding";
 import { formatWhatsappDate, sendTenantWhatsappTextMessage } from "@/lib/tenant-whatsapp";
 import { formatMoneyAmount } from "@/lib/currency-format";
 import { getTenantCurrency } from "@/lib/tenant-currency";
@@ -356,24 +356,25 @@ async function enviarCorreoCotizacion(id: string): Promise<{ success: true } | {
       return { success: false, error: "El paciente no tiene correo registrado para enviar la cotización." };
     }
 
-    const doctorName = await resolveDoctorSenderName();
-    const { clinicLogoBase64, tenantName } = await getTenantEmailBranding();
-    const emailService = new EmailService();
+    const { marca, envio, zona } = await getMarcaClinica((await getTenantContext()).tenantId);
+    const currency = await getTenantCurrency(cotizacion.tenantId);
 
-    await emailService.sendMail({
+    await new EmailService().sendMail({
+      ...envio,
       to: cotizacion.paciente.correo,
-      from: buildDoctorFromAddress(doctorName),
-      subject: `Cotización - Dr(a). ${doctorName}`,
-      html: generateCotizacionEmailHtml({
-        pacienteNombre: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
-        medicoNombre: doctorName,
-        fecha: cotizacion.fecha,
-        total: Number(cotizacion.total),
-        currency: await getTenantCurrency(cotizacion.tenantId),
-        estado: cotizacion.estado,
-        servicios: cotizacion.detalles.map((d) => d.servicio.nombre),
-        clinicLogoBase64,
-        tenantName,
+      subject: `Tu cotización de ${marca.nombre}`,
+      maxIntentos: 2,
+      ...correoCotizacion({
+        marca,
+        paciente: `${cotizacion.paciente.nombre} ${cotizacion.paciente.apellido}`,
+        fecha: textoDia(diaEnZona(cotizacion.fecha, zona), "d 'de' MMMM"),
+        servicios: cotizacion.detalles.map(({ servicio, cantidad, precioUnitario }) => ({
+          nombre: servicio.nombre,
+          cantidad,
+          importe: formatMoneyAmount(Number(precioUnitario) * cantidad, currency),
+        })),
+        total: formatMoneyAmount(Number(cotizacion.total), currency),
+        observacion: cotizacion.observacion,
       }),
     });
 
