@@ -11,7 +11,7 @@ import { Prisma } from "@/lib/generated/prisma";
 import { mensajeDeError } from "@/lib/mensaje-error";
 import { prisma, prismaSinBitacora } from "@/lib/prisma";
 import { asegurarPermisos, crearRolAdministrador } from "@/lib/rol-administrador";
-import { deleteTenantFileFromS3 } from "@/lib/s3";
+import { deleteTenantFileFromS3, esArchivoDeClinica } from "@/lib/s3";
 import { calculateExpirationDateByPlan, resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { buildTenantLoginUrl } from "@/lib/tenant-url";
 import { getZonaClinica } from "@/lib/zona-clinica";
@@ -181,6 +181,7 @@ export async function eliminarClinica(id: string, nombre: string): Promise<Resul
         landingImagePath: true,
         consultaArchivos: { select: { key: true } },
         pacienteArchivos: { select: { key: true } },
+        tenantInvoices: { where: { transferenciaComprobante: { not: null } }, select: { transferenciaComprobante: true } },
         _count: { select: { pacientes: true, usuarios: true, pagos: true } },
       },
     });
@@ -252,7 +253,8 @@ export async function eliminarClinica(id: string, nombre: string): Promise<Resul
       clinica.landingImagePath,
       ...clinica.consultaArchivos.map((archivo) => archivo.key),
       ...clinica.pacienteArchivos.map((archivo) => archivo.key),
-    ].filter((clave): clave is string => Boolean(clave?.startsWith("tenants/")));
+      ...clinica.tenantInvoices.map((factura) => factura.transferenciaComprobante),
+    ].filter((clave) => esArchivoDeClinica(clave, { id, slug: clinica.slug }, ["logos", "landing", "consultas", "pacientes", "comprobantes"]));
     let pendientes = 0;
     for (let desde = 0; desde < claves.length; desde += 8) {
       const lote = await Promise.allSettled(claves.slice(desde, desde + 8).map((clave) => deleteTenantFileFromS3(clave)));

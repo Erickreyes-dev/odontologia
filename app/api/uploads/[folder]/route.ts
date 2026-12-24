@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/auth";
+import { ARCHIVO_MUY_GRANDE, MAXIMO_ARCHIVO } from "@/lib/archivos";
 import { deleteTenantFileFromS3, uploadTenantFileToS3 } from "@/lib/s3";
 
 // Lista blanca de carpetas permitidas en el sistema
@@ -31,6 +32,29 @@ function isUploadFile(value: unknown): value is UploadFile {
   );
 }
 
+class CuerpoMuyGrande extends Error {}
+
+/** Lee el formulario contando lo que llega: se corta al pasar el tope, sin cargar el resto en memoria. */
+async function leerFormulario(request: Request): Promise<FormData> {
+  const tope = MAXIMO_ARCHIVO + 64 * 1024; // El formulario agrega un poco al peso del archivo.
+  if (Number(request.headers.get("content-length")) > tope) throw new CuerpoMuyGrande();
+  let recibido = 0;
+  let pasado = false;
+  const contador = new TransformStream<Uint8Array, Uint8Array>({
+    transform(trozo, salida) {
+      recibido += trozo.byteLength;
+      if (recibido <= tope) return salida.enqueue(trozo);
+      pasado = true;
+      salida.error(new CuerpoMuyGrande());
+    },
+  });
+  try {
+    return await new Response(request.body?.pipeThrough(contador), { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
+  } catch (error) {
+    throw pasado ? new CuerpoMuyGrande() : error;
+  }
+}
+
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ folder: string }> }
@@ -59,12 +83,13 @@ export async function POST(
       return NextResponse.json({ error: "No tienes permiso para agregar archivos" }, { status: 403 });
     }
 
-    const formData = await request.formData();
+    const formData = await leerFormulario(request);
     const file = formData.get("file");
 
     if (!isUploadFile(file)) {
       return NextResponse.json({ error: "Archivo no proporcionado" }, { status: 400 });
     }
+    if (file.size > MAXIMO_ARCHIVO) throw new CuerpoMuyGrande();
 
     const uploaded = await uploadTenantFileToS3({
       tenantFolder: session.TenantSlug || session.TenantNombre || session.TenantId,
@@ -79,11 +104,9 @@ export async function POST(
       url: `/api/media/${uploaded.key}`,
     });
   } catch (error) {
+    if (error instanceof CuerpoMuyGrande) return NextResponse.json({ error: ARCHIVO_MUY_GRANDE }, { status: 413 });
     console.error("Error en el endpoint de subida S3:", error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Error al procesar la subida" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "No se pudo subir el archivo. Intenta de nuevo." }, { status: 500 });
   }
 }
 

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ARCHIVO_MUY_GRANDE, MAXIMO_ARCHIVO } from "@/lib/archivos";
 import { mediaUrl } from "@/lib/media-url";
 
 type Archivo = { id: string; nombre: string; key: string; mimeType?: string | null; size?: number | null; createAt?: Date | string };
@@ -23,6 +24,7 @@ export function ArchivoUploader({ title, folder, ownerId, initialArchivos, onReg
   const inputRef = useRef<HTMLInputElement>(null);
 
   const upload = async (file: File) => {
+    if (file.size > MAXIMO_ARCHIVO) throw new Error(ARCHIVO_MUY_GRANDE);
     const formData = new FormData();
     formData.append("file", file);
 

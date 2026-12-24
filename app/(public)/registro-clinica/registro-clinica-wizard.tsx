@@ -1,11 +1,13 @@
 "use client";
 
-import { ArrowLeft, Check, CircleCheck } from "lucide-react";
+import { ArrowLeft, Check, CircleCheck, Clock, Landmark } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { PagoTransferencia } from "@/components/pago-transferencia";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { DatosClinica } from "@/lib/alta-clinica";
+import type { CuentaParaPagar, DatosTransferencia } from "@/lib/bancos";
 import { resolveCurrencyByCountry, SUPPORTED_COUNTRIES } from "@/lib/country-currency";
 import type { Locale } from "@/lib/i18n/translations";
 import type { PeriodoPlan } from "@/lib/precio-paquete";
@@ -16,7 +18,7 @@ import { Campo, CampoClave, Separador } from "../components/acceso/campo";
 import { Marco, tituloAcceso } from "../components/acceso/marco";
 import { errorEnIdioma, textosAcceso } from "../components/acceso/textos";
 import { registerTenantWithEmail, requestEmailRegistrationVerification } from "../email-onboarding/actions";
-import { finalizeGoogleOnboardingPayment, loginGoogleExistingTenant, registerTenantWithGoogle } from "../google-onboarding/actions";
+import { cuentasParaTransferir, finalizeGoogleOnboardingPayment, loginGoogleExistingTenant, registerTenantWithGoogle } from "../google-onboarding/actions";
 
 type Plan = {
   id: string;
@@ -36,7 +38,12 @@ type Props = {
   /** Correo ya confirmado con el enlace, y lo que se había elegido antes de pedirlo. */
   enlace: { token: string; correo: string; nombre: string; datos: DatosClinica | null } | null;
   errorDelEnlace: string | null;
-  pago: { orden: string } | "cancelado" | null;
+  /** Pago del que se vuelve: la orden de PayPal o la factura cobrada con tarjeta. */
+  pago: { orden: string; conTarjeta: boolean } | "cancelado" | null;
+  /** Si se puede pagar con tarjeta, además de PayPal. */
+  conTarjeta: boolean;
+  /** Si hay cuentas bancarias donde transferir. */
+  conTransferencia: boolean;
 };
 
 type Listo = { url: string; correo: string | null; existia: boolean };
@@ -66,7 +73,7 @@ const enlaceTexto = "rounded font-medium text-cyan-800 underline-offset-4 hover:
 const opcion =
   "cursor-pointer rounded-lg border bg-background transition-colors hover:border-cyan-700 has-[:checked]:border-cyan-700 has-[:checked]:bg-cyan-50 has-[:checked]:ring-1 has-[:checked]:ring-cyan-700 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-cyan-600 dark:hover:border-cyan-400 dark:has-[:checked]:border-cyan-400 dark:has-[:checked]:bg-cyan-950/50 dark:has-[:checked]:ring-cyan-400";
 
-export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlace, errorDelEnlace, pago }: Props) {
+export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlace, errorDelEnlace, pago, conTarjeta, conTransferencia }: Props) {
   const t = textosAcceso[lang].registro;
   const textos = textosAcceso[lang];
   const plan0 = planes.find((plan) => plan.id === planPedido) ?? planes[0];
@@ -83,16 +90,20 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
   const [listo, setListo] = useState<Listo | null>(null);
   const [pendiente, startTransition] = useTransition();
   const titulo = useRef<HTMLHeadingElement>(null);
+  const [enCamino, setEnCamino] = useState(false);
+  const [cuentas, setCuentas] = useState<CuentaParaPagar[] | null>(null);
+  const [enRevision, setEnRevision] = useState(false);
   const ordenConfirmada = useRef(false);
   const ocupado = useRef(false);
 
   const plan = planes.find((item) => item.id === datos.packageId) ?? plan0;
   const orden = pago && pago !== "cancelado" ? pago.orden : null;
+  const ordenConTarjeta = Boolean(pago && pago !== "cancelado" && pago.conTarjeta);
   const correoGoogle = credencial ? correoDeGoogle(credencial) : null;
   const direccion = `${slugDeClinica(datos.consultorioNombre || t.resumen.sinNombre)}.${dominio}`;
   const cambiar = (parte: Partial<DatosClinica>) => setDatos((actual) => ({ ...actual, ...parte }));
 
-  // Lo elegido se conserva al recargar o al volver de PayPal, solo en esta pestaña.
+  // Lo elegido se conserva al recargar o al volver de pagar, solo en esta pestaña.
   useEffect(() => {
     const guardada = window.sessionStorage.getItem(GOOGLE);
     if (guardada && correoDeGoogle(guardada)) setCredencial(guardada);
@@ -150,18 +161,25 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
     [t.sinConexion],
   );
 
-  // De vuelta de PayPal: confirma el pago una sola vez, en cuanto se sabe con qué cuenta se empezó.
+  // De vuelta de pagar: confirma el pago en cuanto se sabe con qué cuenta se empezó. Si con tarjeta aún no hay
+  // respuesta, vuelve a preguntar cada pocos segundos.
   useEffect(() => {
     if (!orden || !credencial || ordenConfirmada.current) return;
     ordenConfirmada.current = true;
     intentar(async () => {
-      const resultado = await finalizeGoogleOnboardingPayment(orden, credencial);
+      let resultado = await finalizeGoogleOnboardingPayment(orden, credencial, ordenConTarjeta);
+      while (!resultado.success && resultado.situacion === "esperando") {
+        setEnCamino(true);
+        await new Promise((seguir) => setTimeout(seguir, 6_000));
+        resultado = await finalizeGoogleOnboardingPayment(orden, credencial, ordenConTarjeta);
+      }
       if (resultado.success) return terminar({ url: resultado.tenantUrl, correo: null, existia: false });
+      if (resultado.situacion === "sinPago") return window.location.replace("/registro-clinica?paypal=cancelled");
       ordenConfirmada.current = false;
       setCredencial(null);
       return resultado.error;
     });
-  }, [orden, credencial, intentar, terminar]);
+  }, [orden, ordenConTarjeta, credencial, intentar, terminar]);
 
   const elegirGoogle = (nueva: string) => {
     window.sessionStorage.setItem(GOOGLE, nueva);
@@ -174,17 +192,34 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
     });
   };
 
-  const crearConGoogle = () =>
+  const verCuentas = () =>
+    intentar(async () => {
+      const resultado = await cuentasParaTransferir(credencial ?? "");
+      if (!resultado.success) {
+        setCredencial(null);
+        return resultado.error;
+      }
+      setCuentas(resultado.cuentas);
+    });
+
+  const crearConGoogle = (tarjeta: boolean, transferencia?: DatosTransferencia) =>
     intentar(async () => {
       if (!credencial || !correoGoogle) {
         setCredencial(null);
         return "Tu sesión de Google venció. Vuelve a elegir tu cuenta.";
       }
-      const resultado = await registerTenantWithGoogle({ ...datos, packageId: plan.id, credential: credencial });
+      const resultado = await registerTenantWithGoogle({ ...datos, packageId: plan.id, credential: credencial, conTarjeta: tarjeta, transferencia });
       if (!resultado.success) return resultado.error;
+      if ("enRevision" in resultado) {
+        window.sessionStorage.removeItem(BORRADOR);
+        window.sessionStorage.removeItem(GOOGLE);
+        setEnRevision(true);
+        requestAnimationFrame(() => titulo.current?.focus());
+        return;
+      }
       if (resultado.requiresPayment) {
         window.location.assign(resultado.approveLink);
-        // La página sigue visible mientras abre PayPal: el botón no debe volver a activarse.
+        // La página sigue visible mientras abre la de pago: el botón no debe volver a activarse.
         return new Promise<void>((seguir) => setTimeout(seguir, 8000));
       }
       terminar({ url: resultado.tenantUrl, correo: null, existia: Boolean(resultado.alreadyExists) });
@@ -193,7 +228,7 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
   const panel = (
     <Resumen t={t} plan={listo ? null : plan} nombre={datos.consultorioNombre.trim()} direccion={listo?.url.replace(/^https?:\/\//, "") ?? direccion} moneda={resolveCurrencyByCountry(datos.paisCodigo).currency} periodo={datos.periodoPlan} />
   );
-  const esquina = listo ? null : (
+  const esquina = listo || enRevision ? null : (
     <p className="mr-auto text-sm text-muted-foreground sm:mr-0">
       {t.yaTengo}{" "}
       <Link href={lang === "en" ? "/login?lang=en" : "/login"} className={enlaceTexto}>
@@ -235,11 +270,27 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
     );
   }
 
+  if (enRevision) {
+    return (
+      <Marco panel={panel} ancho="max-w-md">
+        <Clock className="mb-4 size-10 text-cyan-700 dark:text-cyan-400" aria-hidden />
+        {cabecera(t.transferencia.titulo)}
+        <p className="mt-2 text-muted-foreground">{t.transferencia.ayuda}</p>
+        {correoGoogle ? <p className="mt-4 break-words">{t.transferencia.correo} <span className="font-medium">{correoGoogle}</span>.</p> : null}
+        <Button asChild variant="outline" className="mt-6 h-11 text-[15px]">
+          <Link href="/">{t.transferencia.salir}</Link>
+        </Button>
+      </Marco>
+    );
+  }
+
   if (orden) {
     return (
       <Marco panel={panel} esquina={esquina} ancho="max-w-md">
         {cabecera(credencial ? t.confirmandoPago : t.cuenta.titulo)}
-        {credencial ? null : (
+        {credencial ? (
+          enCamino ? <p role="status" className="mt-2 text-muted-foreground">{t.pagoEnCamino}</p> : null
+        ) : (
           <div className="mt-2 space-y-5">
             <p className="text-muted-foreground">{t.confirmaGoogle}</p>
             {alerta}
@@ -443,6 +494,14 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
             setCredencial(null);
           }}
           onCrearConGoogle={crearConGoogle}
+          conTarjeta={conTarjeta}
+          conTransferencia={conTransferencia}
+          cuentas={cuentas}
+          onVerCuentas={verCuentas}
+          onOcultarCuentas={() => {
+            setError(null);
+            setCuentas(null);
+          }}
           onListo={terminar}
           onAtras={() => irA(2)}
         />
@@ -453,7 +512,7 @@ export function RegistroClinicaWizard({ lang, dominio, planes, planPedido, enlac
 
 function Botones({ atras, onAtras, disabled, children }: { atras: string; onAtras: () => void; disabled?: boolean; children?: ReactNode }) {
   return (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap gap-2">
       <Button type="button" variant="ghost" onClick={onAtras} disabled={disabled} className="h-11 px-3 text-[15px]">
         <ArrowLeft aria-hidden /> {atras}
       </Button>
@@ -474,13 +533,18 @@ type CuentaProps = {
   intentar: (tarea: () => Promise<string | void>) => void;
   onGoogle: (credencial: string) => void;
   onOtraCuenta: () => void;
-  onCrearConGoogle: () => void;
+  onCrearConGoogle: (tarjeta: boolean, transferencia?: DatosTransferencia) => void;
+  conTarjeta: boolean;
+  conTransferencia: boolean;
+  cuentas: CuentaParaPagar[] | null;
+  onVerCuentas: () => void;
+  onOcultarCuentas: () => void;
   onListo: (resultado: Listo) => void;
   onAtras: () => void;
 };
 
 /** Último paso: quién será la cuenta principal. Con correo se confirma primero; con Google es inmediato. */
-function Cuenta({ lang, titulo, alerta, plan, datos, enlace, correoGoogle, pendiente, intentar, onGoogle, onOtraCuenta, onCrearConGoogle, onListo, onAtras }: CuentaProps) {
+function Cuenta({ lang, titulo, alerta, plan, datos, enlace, correoGoogle, pendiente, intentar, onGoogle, onOtraCuenta, onCrearConGoogle, conTarjeta, conTransferencia, cuentas, onVerCuentas, onOcultarCuentas, onListo, onAtras }: CuentaProps) {
   const t = textosAcceso[lang].registro;
   const textos = textosAcceso[lang];
   const [nombre, setNombre] = useState(enlace?.nombre ?? "");
@@ -583,11 +647,32 @@ function Cuenta({ lang, titulo, alerta, plan, datos, enlace, correoGoogle, pendi
                 {t.cuenta.otraCuenta}
               </button>
             </div>
+            {cuentas?.length && !conPrueba ? (
+              <PagoTransferencia
+                cuentas={cuentas}
+                dolares={plan.precios[datos.periodoPlan]}
+                lang={lang}
+                ocupado={pendiente}
+                onEnviar={(transferencia) => onCrearConGoogle(false, transferencia)}
+                onVolver={onOcultarCuentas}
+              />
+            ) : (
             <Botones atras={t.atras} onAtras={onAtras} disabled={pendiente}>
-              <Button type="button" variant="brand" disabled={pendiente} onClick={onCrearConGoogle} className="h-11 flex-1 px-6 text-[15px] sm:flex-none">
-                {pendiente ? t.cuenta.creando : conPrueba ? t.cuenta.crear : t.cuenta.pagar}
+              <Button type="button" variant="brand" disabled={pendiente} onClick={() => onCrearConGoogle(!conPrueba && conTarjeta)} className="h-11 flex-1 px-6 text-[15px] sm:flex-none">
+                {pendiente ? t.cuenta.creando : conPrueba ? t.cuenta.crear : conTarjeta ? t.cuenta.pagarTarjeta : t.cuenta.pagar}
               </Button>
+              {!conPrueba && conTarjeta ? (
+                <Button type="button" variant="outline" disabled={pendiente} onClick={() => onCrearConGoogle(false)} className="h-11 flex-1 px-6 text-[15px] sm:flex-none">
+                  {t.cuenta.pagar}
+                </Button>
+              ) : null}
+              {!conPrueba && conTransferencia ? (
+                <Button type="button" variant="outline" disabled={pendiente} onClick={onVerCuentas} className="h-11 flex-1 px-6 text-[15px] sm:flex-none">
+                  <Landmark aria-hidden /> {t.cuenta.transferir}
+                </Button>
+              ) : null}
             </Botones>
+            )}
           </>
         ) : (
           <>

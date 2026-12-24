@@ -1,5 +1,6 @@
 import { conMayuscula, diaEnZona, hora12, horaEnZona, textoDia } from "@/lib/fecha-clinica";
 import { prismaSinBitacora as db } from "@/lib/prisma";
+import { cadaTanto } from "@/lib/reloj";
 import { EmailService } from "@/lib/sendEmail";
 import { generateAppointmentReminderEmailHtml } from "@/lib/templates/clinical-notifications";
 import { resolveSubscriptionStatus } from "@/lib/subscription-status";
@@ -93,24 +94,5 @@ export async function enviarRecordatorios(ahora = new Date()): Promise<number> {
   return enviados;
 }
 
-const globalConReloj = globalThis as typeof globalThis & { relojRecordatorios?: NodeJS.Timeout };
-
 /** Revisa cada pocos minutos si hay recordatorios por enviar. Lo llama `instrumentation.ts` al arrancar el sitio. */
-export function programarRecordatorios() {
-  if (globalConReloj.relojRecordatorios) return;
-  let trabajando = false;
-  const revisar = async () => {
-    if (trabajando) return;
-    trabajando = true;
-    try {
-      const enviados = await enviarRecordatorios();
-      if (enviados > 0) console.info(`Recordatorios de cita enviados: ${enviados}`);
-    } catch (error) {
-      console.error("No se pudieron revisar los recordatorios de citas:", error);
-    } finally {
-      trabajando = false;
-    }
-  };
-  globalConReloj.relojRecordatorios = setInterval(revisar, CADA);
-  setTimeout(revisar, 15_000);
-}
+export const programarRecordatorios = () => cadaTanto("Recordatorios de cita enviados", CADA, enviarRecordatorios);

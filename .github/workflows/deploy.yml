@@ -195,6 +195,10 @@ jobs:
             PAYPAL_MODE=${{ secrets.PAYPAL_MODE }}
             PAYPAL_SECRET=${{ secrets.PAYPAL_SECRET }}
 
+            PAGADITO_UID=${{ secrets.PAGADITO_UID }}
+            PAGADITO_WSK=${{ secrets.PAGADITO_WSK }}
+            PAGADITO_MODE=${{ secrets.PAGADITO_MODE }}
+
             ROOT_DOMAIN=${{ secrets.ROOT_DOMAIN }}
             ROOT_NOTIFICATION_EMAIL=${{ secrets.ROOT_NOTIFICATION_EMAIL }}
 

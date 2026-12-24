@@ -82,7 +82,7 @@ export default async function ClinicaPage({ params }: { params: Promise<{ id: st
                     </div>
                     <div className="text-right">
                       <p className={cn("text-[15px] font-semibold tabular-nums", !cobro.pagado && "font-medium text-muted-foreground")}>{cobro.moneda === "USD" ? dolares(cobro.monto) : `${cobro.moneda} ${cobro.monto}`}</p>
-                      {cobro.pagado ? null : <p className="text-sm text-muted-foreground">Sin completar</p>}
+                      {cobro.pagado ? null : <p className="text-sm text-muted-foreground">{cobro.situacion}</p>}
                     </div>
                   </li>
                 ))}

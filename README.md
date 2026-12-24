@@ -56,7 +56,7 @@ Crea un rol IAM para el runtime donde se despliega Next.js (EC2/ECS/App Runner/L
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
       "Resource": "arn:aws:s3:::odontologia-medios-prod/tenants/*"
     }
   ]

@@ -170,6 +170,7 @@ export async function getClinica(id: string) {
     cobros: registro.tenantInvoices.map((factura) => ({
       id: factura.id,
       pagado: factura.estado === "pagada",
+      situacion: { por_revisar: "Transferencia por revisar", rechazada: "Rechazado" }[factura.estado] ?? "Sin completar",
       monto: Number(factura.total ?? factura.monto),
       moneda: factura.moneda,
       detalle: `${factura.paquete.nombre}, ${periodoDe(factura.periodoPlan).label.toLowerCase()}`,
@@ -184,12 +185,13 @@ export async function getResumenDelSitio() {
   const propias = clinicas.filter((clinica) => !clinica.esDelSitio);
   const inicioDeMes = `${hoy.slice(0, 7)}-01`;
 
-  const [cobros, planes, usuarios, pacientes, extranos] = await Promise.all([
+  const [cobros, planes, usuarios, pacientes, extranos, transferencias] = await Promise.all([
     prisma.tenantInvoice.findMany({ where: { estado: "pagada" }, select: { monto: true, total: true, fechaPago: true, fechaFacturacion: true } }),
     prisma.tenant.findMany({ where: { id: { in: propias.filter((clinica) => clinica.estado === "al-dia" || clinica.estado === "por-vencer").map((clinica) => clinica.id) } }, select: { periodoPlan: true, paquete: true } }),
     prisma.usuarios.count({ where: { activo: true, tenantId: { not: session.TenantId } } }),
     prisma.paciente.count({ where: { tenantId: { not: session.TenantId } } }),
     session.Permiso.includes("gestionar_tenants") ? getAccesosDelSitio().then((accesos) => accesos.filter((acceso) => !acceso.vale).length) : 0,
+    session.Permiso.includes("gestionar_tenants") ? prisma.tenantInvoice.count({ where: { estado: "por_revisar" } }) : 0,
   ]);
 
   const suma = (lista: typeof cobros) => lista.reduce((total, cobro) => total + Number(cobro.total ?? cobro.monto), 0);
@@ -211,6 +213,7 @@ export async function getResumenDelSitio() {
     masAtencion: Math.max(0, atencion.length - 8),
     recientes: await agregarUso(propias.slice(0, 6), zona),
     accesosExtranos: extranos,
+    transferencias,
   };
 }
 

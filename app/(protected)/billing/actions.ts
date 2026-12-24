@@ -1,28 +1,37 @@
 "use server";
 
-import { precioDelPeriodo } from "@/lib/precio-paquete";
-import { requirePermission } from "@/lib/authz";
+import { precioDelPeriodo, type PeriodoPlan } from "@/lib/precio-paquete";
+import { PermissionError, requirePermission } from "@/lib/authz";
 import { getSession } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { createPaypalOrder } from "@/lib/paypal";
 import { finalizeSubscriptionPayment } from "@/lib/onboarding-payment";
+import { pagaditoActivo } from "@/lib/pagadito";
+import { abrirPagoPagadito, revisarPagoPagadito, type EstadoFactura } from "@/lib/pagos-pagadito";
+import { buildTenantPublicUrl } from "@/lib/tenant-url";
+import type { DatosTransferencia } from "@/lib/bancos";
+import { hayPagoEnCurso, registrarTransferencia } from "@/lib/transferencias";
 import { randomUUID } from "crypto";
+import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { resolveSubscriptionStatus } from "@/lib/subscription-status";
 
 // Checkout abierto pero sin pagar: no es una cuenta por cobrar, así que no cuenta como "pendiente".
 const CHECKOUT_STARTED = "iniciada";
 
-export interface BillingProfileInput {
-  facturarNombre: string;
-  facturarCorreo: string;
-  facturarTelefono?: string;
-  facturarTaxId?: string;
-  facturarDireccion?: string;
-  facturarCiudad?: string;
-  facturarPais?: string;
-  facturarPostal?: string;
-}
+const PERIODOS: PeriodoPlan[] = ["mensual", "trimestral", "semestral", "anual"];
+const opcional = (largo: number) => z.string().trim().max(largo, "Uno de los datos es demasiado largo").optional();
+const esquemaFacturacion = z.object({
+  facturarNombre: z.string().trim().min(1, "Escribe a nombre de quién va la factura").max(150, "El nombre es demasiado largo"),
+  facturarCorreo: z.string().trim().email("Escribe un correo válido para la factura").max(150, "El correo es demasiado largo"),
+  facturarTelefono: opcional(30),
+  facturarTaxId: opcional(40),
+  facturarDireccion: opcional(255),
+  facturarCiudad: opcional(80),
+  facturarPais: opcional(80),
+  facturarPostal: opcional(20),
+});
+type BillingProfileInput = z.infer<typeof esquemaFacturacion>;
 
 export async function getTenantBilling() {
   const session = await getSession();
@@ -71,64 +80,107 @@ export async function getTenantBilling() {
   };
 }
 
-export async function createPaypalSdkOrderForPlan(
-  periodoPlan: "mensual" | "trimestral" | "semestral" | "anual",
-  selectedPaqueteId?: string,
-  cardHolderName?: string,
-) {
-  await requirePermission("editar_tenant");
-  const session = await getSession();
-  if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
+/** Comprueba el plan y los datos de facturación, los guarda en la clínica y arma la factura que se va a cobrar. */
+async function prepararFactura(periodoPlan: PeriodoPlan, paqueteId: string, entrada: BillingProfileInput) {
+  const session = await requirePermission("editar_tenant");
+  if (!session.TenantId) return { error: "Tu sesión no pertenece a una clínica." };
 
-  const tenant = await prisma.tenant.findUnique({
-    where: { id: session.TenantId },
-    include: { paquete: true },
+  const revisados = esquemaFacturacion.safeParse(entrada);
+  if (!revisados.success) return { error: revisados.error.issues[0]?.message ?? "Revisa los datos de facturación." };
+  if (!PERIODOS.includes(periodoPlan)) return { error: "Elige cada cuánto quieres pagar." };
+
+  const [tenant, paquete] = await Promise.all([
+    prisma.tenant.findUnique({ where: { id: session.TenantId }, select: { id: true, slug: true, telefono: true, paisCodigo: true, activo: true } }),
+    prisma.paquete.findFirst({ where: { id: String(paqueteId), activo: true } }),
+  ]);
+  if (!tenant) return { error: "No encontramos tu clínica." };
+  if (!tenant.activo) return { error: "Tu clínica está desactivada. Escríbenos antes de pagar para reactivarla." };
+  if (!paquete) return { error: "Ese plan ya no está disponible. Elige otro." };
+  if (await hayPagoEnCurso(tenant.id)) return { error: "Ya tienes un pago en revisión. Espera a que se confirme para no pagar dos veces." };
+
+  const datos = revisados.data;
+  await prisma.tenant.update({
+    where: { id: tenant.id },
+    data: { contactoNombre: datos.facturarNombre.slice(0, 120), contactoCorreo: datos.facturarCorreo, telefono: datos.facturarTelefono?.slice(0, 20) || tenant.telefono },
   });
 
-  if (!tenant) return { success: false as const, error: "Tenant no encontrado" };
+  const monto = precioDelPeriodo(paquete, periodoPlan);
+  return {
+    tenant,
+    usuario: session.User,
+    // El plan elegido queda en la factura y solo se aplica a la clínica cuando la pasarela confirma el pago.
+    factura: {
+      tenantId: tenant.id,
+      paqueteId: paquete.id,
+      periodoPlan,
+      monto,
+      subtotal: monto,
+      impuesto: 0,
+      total: monto,
+      numeroFactura: `INV-${Date.now()}`,
+      descripcion: `Plan ${paquete.nombre} (${periodoPlan})`,
+      ...datos,
+    },
+  };
+}
 
-  const paqueteToCharge = selectedPaqueteId
-    ? await prisma.paquete.findFirst({ where: { id: selectedPaqueteId, activo: true } })
-    : tenant.paquete;
+const alFallar = (error: unknown, pasarela: string) => {
+  if (error instanceof PermissionError) return { success: false as const, error: error.message };
+  console.error(`No se pudo iniciar el pago con ${pasarela}:`, error);
+  return { success: false as const, error: `No pudimos abrir el pago con ${pasarela}. Intenta de nuevo en un momento.` };
+};
 
-  if (!paqueteToCharge) return { success: false as const, error: "No hay paquete activo para cobrar" };
-
+export async function createPaypalSdkOrderForPlan(periodoPlan: PeriodoPlan, paqueteId: string, datos: BillingProfileInput) {
   try {
-    const monto = precioDelPeriodo(paqueteToCharge, periodoPlan);
-    const cardHolder = cardHolderName?.trim();
-    const order = await createPaypalOrder(monto, `Plan ${paqueteToCharge.nombre} (${periodoPlan})`, tenant.slug, {
-      customId: cardHolder ? `holder:${cardHolder.slice(0, 60)}` : undefined,
-    });
-
-    // El plan elegido queda en la factura y solo se aplica a la clínica cuando PayPal confirma el pago.
+    const preparada = await prepararFactura(periodoPlan, paqueteId, datos);
+    if (!preparada.factura) return { success: false as const, error: preparada.error };
+    const { factura, tenant } = preparada;
+    const order = await createPaypalOrder(factura.monto, factura.descripcion, tenant.slug);
     await prisma.tenantInvoice.create({
-      data: {
-        id: randomUUID(),
-        tenantId: tenant.id,
-        paqueteId: paqueteToCharge.id,
-        periodoPlan,
-        monto,
-        subtotal: monto,
-        impuesto: 0,
-        total: monto,
-        moneda: "USD",
-        estado: CHECKOUT_STARTED,
-        numeroFactura: `INV-${Date.now()}`,
-        facturarNombre: tenant.contactoNombre,
-        facturarCorreo: tenant.contactoCorreo,
-        facturarTelefono: tenant.telefono,
-        facturarPais: tenant.paisCodigo,
-        descripcion: `Suscripción ${paqueteToCharge.nombre} (${periodoPlan})`,
-        paypalOrderId: String(order.id),
-      },
+      data: { ...factura, id: randomUUID(), moneda: "USD", estado: CHECKOUT_STARTED, paypalOrderId: String(order.id) },
     });
-
     return { success: true as const, orderId: String(order.id) };
   } catch (error) {
-    return {
-      success: false as const,
-      error: error instanceof Error ? error.message : "No se pudo iniciar el pago con PayPal",
-    };
+    return alFallar(error, "PayPal");
+  }
+}
+
+/** Abre el cobro con tarjeta. Devuelve la página de Pagadito a la que hay que ir. */
+export async function pagarConTarjeta(periodoPlan: PeriodoPlan, paqueteId: string, datos: BillingProfileInput) {
+  try {
+    await requirePermission("editar_tenant");
+    if (!pagaditoActivo()) return { success: false as const, error: "El pago con tarjeta todavía no está disponible." };
+    const preparada = await prepararFactura(periodoPlan, paqueteId, datos);
+    if (!preparada.factura) return { success: false as const, error: preparada.error };
+    const { enlace } = await abrirPagoPagadito(preparada.factura, buildTenantPublicUrl(preparada.tenant.slug));
+    return { success: true as const, enlace };
+  } catch (error) {
+    return alFallar(error, "tarjeta");
+  }
+}
+
+/** Anota la transferencia que hizo la clínica. El plan se activa cuando el administrador del sitio la confirma. */
+export async function pagarConTransferencia(periodoPlan: PeriodoPlan, paqueteId: string, datos: BillingProfileInput, transferencia: DatosTransferencia) {
+  try {
+    const preparada = await prepararFactura(periodoPlan, paqueteId, datos);
+    if (!preparada.factura) return { success: false as const, error: preparada.error };
+    const resultado = await registrarTransferencia(preparada.factura, transferencia, preparada.usuario);
+    if (resultado.success) revalidatePath("/billing");
+    return resultado;
+  } catch (error) {
+    return alFallar(error, "transferencia");
+  }
+}
+
+/** Cómo va un pago con tarjeta de esta clínica. Lo consulta la pantalla mientras espera la confirmación. */
+export async function consultarPago(factura: string): Promise<EstadoFactura | null> {
+  const session = await requirePermission("editar_tenant");
+  if (!session.TenantId) return null;
+  try {
+    return await revisarPagoPagadito(String(factura), session.TenantId);
+  } catch (error) {
+    console.error("No se pudo consultar el pago:", error instanceof Error ? error.message : error);
+    return "verificando";
   }
 }
 
@@ -149,30 +201,4 @@ export async function capturePaypalAndCreateInvoice(orderId: string) {
       error: error instanceof Error ? error.message : "Error al confirmar pago con PayPal",
     };
   }
-}
-
-export async function saveTenantBillingProfile(input: BillingProfileInput) {
-  await requirePermission("editar_tenant");
-  const session = await getSession();
-  if (!session?.TenantId) return { success: false as const, error: "Sesión inválida" };
-
-  if (!input.facturarNombre.trim() || !input.facturarCorreo.includes("@")) {
-    return { success: false as const, error: "Nombre y correo de facturación son obligatorios" };
-  }
-
-  const tenant = await prisma.tenant.findUnique({ where: { id: session.TenantId } });
-  if (!tenant) return { success: false as const, error: "Tenant no encontrado" };
-
-  await prisma.tenant.update({
-    where: { id: session.TenantId },
-    data: {
-      contactoNombre: input.facturarNombre.trim(),
-      contactoCorreo: input.facturarCorreo.trim(),
-      telefono: input.facturarTelefono?.trim() || tenant.telefono,
-      paisCodigo: input.facturarPais?.trim() || tenant.paisCodigo,
-    },
-  });
-
-  revalidatePath("/billing");
-  return { success: true as const };
 }

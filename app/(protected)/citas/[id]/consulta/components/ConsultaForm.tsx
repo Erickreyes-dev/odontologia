@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
 import { ConsultaSchema, type Consulta } from "../schema";
+import { ARCHIVO_MUY_GRANDE, MAXIMO_ARCHIVO } from "@/lib/archivos";
 import { eliminarArchivoConsulta, finalizarConsulta, registrarArchivoConsulta, upsertConsulta } from "../actions";
 import { AdjuntosConsulta, subirArchivoConsulta, type ArchivoConsulta } from "./AdjuntosConsulta";
 import { CuentaConsulta, type OrdenActiva } from "./CuentaConsulta";
@@ -173,7 +174,10 @@ export function ConsultaForm({
     return { fallidos, motivo };
   };
 
-  const elegirArchivos = async (files: File[]) => {
+  const elegirArchivos = async (elegidos: File[]) => {
+    const files = elegidos.filter((file) => file.size <= MAXIMO_ARCHIVO);
+    const pesado = elegidos.find((file) => file.size > MAXIMO_ARCHIVO);
+    if (pesado) toast.error(`No se agregó ${pesado.name}`, { description: ARCHIVO_MUY_GRANDE });
     if (!files.length) return;
     if (!consultaId) {
       setPendientes((prev) => [...prev, ...files]);

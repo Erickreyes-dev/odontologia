@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronRight, ShieldAlert } from "lucide-react";
+import { ChevronRight, Landmark, ShieldAlert } from "lucide-react";
 import NoAcceso from "@/components/noAccess";
 import { tienePermiso } from "@/lib/authz";
 import { textoDia } from "@/lib/fecha-clinica";
@@ -47,6 +47,16 @@ export default async function ResumenDelSitioPage() {
           <ShieldAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
           <span className="flex-1">
             {resumen.accesosExtranos === 1 ? "Una cuenta de otra clínica tiene" : `${resumen.accesosExtranos} cuentas de otras clínicas tienen`} permisos para administrar el sitio. Ya no funcionan, pero conviene quitarlos.{" "}
+            <span className="font-semibold underline underline-offset-4">Revisar</span>
+          </span>
+        </Link>
+      ) : null}
+
+      {resumen.transferencias > 0 ? (
+        <Link href="/dashboard-admin/transferencias" className="mt-4 flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-[15px] text-amber-950 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100 dark:hover:bg-amber-950/60">
+          <Landmark className="mt-0.5 size-5 shrink-0" aria-hidden />
+          <span className="flex-1">
+            {resumen.transferencias === 1 ? "Hay 1 transferencia" : `Hay ${resumen.transferencias} transferencias`} por revisar.{" "}
             <span className="font-semibold underline underline-offset-4">Revisar</span>
           </span>
         </Link>

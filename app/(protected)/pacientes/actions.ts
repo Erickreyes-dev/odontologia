@@ -1,7 +1,7 @@
 "use server";
 
 import { requirePermission } from "@/lib/authz";
-import { deleteTenantFileFromS3 } from "@/lib/s3";
+import { deleteTenantFileFromS3, esArchivoDeClinica } from "@/lib/s3";
 import { prisma } from '@/lib/prisma';
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
@@ -826,8 +826,9 @@ export async function getArchivosPaciente(pacienteId: string) {
 
 export async function registrarArchivoPaciente(input: { ownerId: string; nombre: string; key: string; mimeType?: string; size?: number }) {
   try {
-  await requirePermission("editar_pacientes", "crear_pacientes");
+    const session = await requirePermission("editar_pacientes", "crear_pacientes");
     const { tenantId } = await getTenantContext();
+    if (!esArchivoDeClinica(input.key, { id: tenantId, slug: session.TenantSlug }, ["pacientes"])) return { success: false as const, error: "Archivo no válido" };
     const paciente = await prisma.paciente.findFirst({ where: await tenantWhere<Prisma.PacienteWhereInput>({ id: input.ownerId }), select: { id: true } });
     if (!paciente) return { success: false as const, error: "Paciente no encontrado" };
     const archivo = await prisma.pacienteArchivo.create({ data: { id: randomUUID(), tenantId, pacienteId: paciente.id, nombre: input.nombre, key: input.key, mimeType: input.mimeType || null, size: input.size ?? null } });
@@ -840,10 +841,11 @@ export async function registrarArchivoPaciente(input: { ownerId: string; nombre:
 
 export async function eliminarArchivoPaciente(id: string) {
   try {
-  await requirePermission("editar_pacientes");
+    const session = await requirePermission("editar_pacientes");
     const archivo = await prisma.pacienteArchivo.findFirst({ where: await tenantWhere<Prisma.PacienteArchivoWhereInput>({ id }) });
     if (!archivo) return { success: false as const, error: "Archivo no encontrado" };
-    await deleteTenantFileFromS3(archivo.key);
+    // Un registro con la ruta de otra clínica se quita de la lista, pero su archivo no se toca.
+    if (esArchivoDeClinica(archivo.key, { id: session.TenantId, slug: session.TenantSlug }, ["pacientes"])) await deleteTenantFileFromS3(archivo.key);
     await prisma.pacienteArchivo.delete({ where: { id: archivo.id } });
     revalidatePath(`/pacientes/${archivo.pacienteId}/perfil`);
     return { success: true as const };

@@ -34,11 +34,11 @@ const nombreCuotas = (numeros: number[]) => {
   return `Cuotas ${numeros[0]} a ${numeros[numeros.length - 1]}`;
 };
 
-/** Todo lo que se le debe a la clínica, de lo más antiguo a lo más reciente. */
-export async function getPorCobrar(zona: string): Promise<PorCobrar[]> {
+/** Todo lo que se le debe a la clínica, o lo que debe un paciente, de lo más antiguo a lo más reciente. */
+export async function getPorCobrar(zona: string, pacienteId?: string): Promise<PorCobrar[]> {
   const [ordenes, financiamientos] = await Promise.all([
     prisma.ordenDeCobro.findMany({
-      where: await tenantWhere<Prisma.OrdenDeCobroWhereInput>({ estado: "PENDIENTE" }),
+      where: await tenantWhere<Prisma.OrdenDeCobroWhereInput>({ estado: "PENDIENTE", ...(pacienteId && { pacienteId }) }),
       select: {
         id: true,
         monto: true,
@@ -53,6 +53,7 @@ export async function getPorCobrar(zona: string): Promise<PorCobrar[]> {
       where: await tenantWhere<Prisma.FinanciamientoWhereInput>({
         estado: { not: "CANCELADO" },
         cuotasFinanciamiento: { some: { pagada: false } },
+        ...(pacienteId && { pacienteId }),
       }),
       select: {
         id: true,

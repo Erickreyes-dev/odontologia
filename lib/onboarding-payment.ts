@@ -2,16 +2,17 @@ import "server-only";
 
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
-import { prisma } from "@/lib/prisma";
+import { prisma, prismaSinBitacora } from "@/lib/prisma";
 import { asegurarPermisos } from "@/lib/rol-administrador";
-import { calculateExpirationDateByPlan, resolveSubscriptionStatus } from "@/lib/subscription-status";
+import { fechaTrasPagar } from "@/lib/renovacion";
+import { resolveSubscriptionStatus } from "@/lib/subscription-status";
 import { capturePaypalOrder, getPaypalOrder } from "@/lib/paypal";
-import type { Prisma } from "@/lib/generated/prisma";
-
-type PeriodoPlan = "mensual" | "trimestral" | "semestral" | "anual";
+import type { Prisma, TenantInvoice } from "@/lib/generated/prisma";
 
 type FinalizeResult = {
   success: boolean;
+  /** Verdadero solo para la llamada que activó el plan. */
+  aplicado?: boolean;
   error?: string;
   tenantId?: string;
   tenantSlug?: string;
@@ -51,7 +52,7 @@ async function captureAndReadOrder(orderId: string) {
   return order.purchase_units?.[0]?.payments?.captures?.[0];
 }
 
-async function ensureTenantAdmin(tx: Prisma.TransactionClient, tenant: { id: string; contactoCorreo: string | null }) {
+async function ensureTenantAdmin(tx: Prisma.TransactionClient, tenant: { id: string; contactoCorreo: string | null }, permisos: string[]) {
   let adminRole = await tx.rol.findFirst({
     where: { tenantId: tenant.id, nombre: "AdministradorTenant" },
   });
@@ -70,7 +71,7 @@ async function ensureTenantAdmin(tx: Prisma.TransactionClient, tenant: { id: str
 
   // Solo permisos de clínica: la tabla también contiene los de plataforma (gestionar_tenants, etc.).
   await tx.rolPermiso.createMany({
-    data: (await asegurarPermisos()).map((permisoId) => ({ id: randomUUID(), rolId: adminRole.id, permisoId })),
+    data: permisos.map((permisoId) => ({ id: randomUUID(), rolId: adminRole.id, permisoId })),
     skipDuplicates: true,
   });
 
@@ -125,29 +126,48 @@ export async function finalizeSubscriptionPayment(orderId: string, tenantId?: st
     captureId = capture.id;
   }
 
-  const result = await prisma.$transaction(async (tx) => {
-    // Marca la factura y comprueba a la vez que nadie la haya aplicado antes (webhook y navegador compiten).
-    const claimed = captureId
+  return aplicarPago(invoice, captureId ? { paypalCaptureId: captureId } : null);
+}
+
+/**
+ * Aplica a la clínica el plan de una factura cuyo pago ya confirmó la pasarela. `comprobante` es la referencia del
+ * cobro, o null si la factura ya estaba pagada. Una factura extiende la suscripción una sola vez aunque el aviso de la
+ * pasarela, el navegador y la revisión automática lleguen juntos.
+ */
+export async function aplicarPago(invoice: TenantInvoice, comprobante: Pick<Prisma.TenantInvoiceUpdateManyMutationInput, "paypalCaptureId" | "pagaditoReferencia" | "motivoRechazo"> | null): Promise<FinalizeResult> {
+  const permisos = await asegurarPermisos();
+
+  // Sin la bitácora automática: escribe por otra conexión y esperaría a la clínica que aquí queda apartada.
+  const result = await prismaSinBitacora.$transaction(async (tx) => {
+    // Aparta la clínica primero: dos pagos distintos a la vez deben sumar sus períodos, no pisarse.
+    await tx.$queryRaw`SELECT id FROM Tenant WHERE id = ${invoice.tenantId} FOR UPDATE`;
+
+    const claimed = comprobante
       ? await tx.tenantInvoice.updateMany({
         where: { id: invoice.id, estado: { not: "pagada" } },
-        data: { estado: "pagada", fechaPago: new Date(), paypalCaptureId: captureId },
+        data: { ...comprobante, estado: "pagada", fechaPago: new Date() },
       })
       : { count: 0 };
 
     const tenant = await tx.tenant.findUniqueOrThrow({
       where: { id: invoice.tenantId },
-      include: { usuarios: { orderBy: { createAt: "asc" } } },
+      include: { paquete: true, usuarios: { orderBy: { createAt: "asc" } } },
     });
     const correoContacto = tenant.contactoCorreo?.toLowerCase();
     let admin = tenant.usuarios.find((user) => user.correo?.toLowerCase() === correoContacto) ?? tenant.usuarios[0];
 
     if (claimed.count > 0) {
       const isNewTenant = tenant.estado === "pendiente_pago" || tenant.usuarios.length === 0;
-      if (!admin) admin = await ensureTenantAdmin(tx, tenant);
+      if (!admin) admin = await ensureTenantAdmin(tx, tenant, permisos);
 
       const paquete = await tx.paquete.findUniqueOrThrow({ where: { id: invoice.paqueteId } });
-      const periodoPlan = invoice.periodoPlan as PeriodoPlan;
-      const nextBillingDate = calculateExpirationDateByPlan(periodoPlan);
+      const pagadoHasta = fechaTrasPagar({
+        suscripcion: tenant,
+        periodo: invoice.periodoPlan,
+        mismoPlan: tenant.paqueteId === paquete.id,
+        mensualActual: Number((tenant.paquete ?? paquete).precio ?? 0),
+        mensualNuevo: Number(paquete.precio ?? 0),
+      });
       // Una clínica desactivada por el administrador de la plataforma no se reactiva sola al pagar.
       const activo = isNewTenant ? true : tenant.activo;
 
@@ -158,17 +178,27 @@ export async function finalizeSubscriptionPayment(orderId: string, tenantId?: st
           paqueteId: paquete.id,
           plan: paquete.nombre,
           maxUsuarios: paquete.maxUsuarios,
-          periodoPlan,
+          periodoPlan: invoice.periodoPlan,
           trialEndsAt: null,
-          proximoPago: nextBillingDate,
-          fechaExpiracion: nextBillingDate,
-          estado: resolveSubscriptionStatus({ tenantActivo: activo, fechaExpiracion: nextBillingDate }),
+          proximoPago: pagadoHasta,
+          fechaExpiracion: pagadoHasta,
+          estado: resolveSubscriptionStatus({ tenantActivo: activo, fechaExpiracion: pagadoHasta }),
           paypalCustomerId: null,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId: tenant.id,
+          accion: "MODIFICAR",
+          entidad: "TenantInvoice",
+          entidadId: invoice.id,
+          resumen: "Pago de la suscripción",
+          detalle: `Se confirmó el pago de ${invoice.moneda} ${Number(invoice.total ?? invoice.monto).toFixed(2)} por el plan ${paquete.nombre} (${invoice.periodoPlan}). Vigente hasta ${pagadoHasta.toISOString().slice(0, 10)}.`,
         },
       });
     }
 
-    return { tenantId: tenant.id, tenantSlug: tenant.slug, userId: admin?.id };
+    return { aplicado: claimed.count > 0, tenantId: tenant.id, tenantSlug: tenant.slug, userId: admin?.id };
   }, { timeout: 30_000 });
 
   return { success: true, ...result };

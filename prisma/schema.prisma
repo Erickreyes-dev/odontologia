@@ -43,6 +43,9 @@ model Tenant {
   estado           String    @default("vigente") @db.VarChar(20)
   recordatoriosCorreo             Boolean  @default(false)
   paypalCustomerId                String?  @db.VarChar(120)
+  /// Vencimiento del que ya se avisó por correo, y con cuántos días de anticipación fue el último aviso.
+  avisoVencimiento                DateTime? @db.DateTime(3)
+  avisoVencimientoDias            Int?
   estadoResultadosImpuestoActivo Boolean  @default(false) @db.Bit(1)
   estadoResultadosImpuestoNombre String   @default("Impuesto ISV") @db.VarChar(80)
   estadoResultadosImpuestoTasa   Decimal  @default(15.00) @db.Decimal(5, 2)
@@ -144,6 +147,18 @@ model TenantInvoice {
   descripcion       String?   @db.VarChar(255)
   paypalOrderId     String?   @db.VarChar(120)
   paypalCaptureId   String?   @db.VarChar(120)
+  pasarela          String    @default("paypal") @db.VarChar(20)
+  /// Transacción de Pagadito que se abrió para esta factura. Es única: un pago no puede activar dos facturas.
+  pagaditoToken     String?   @unique @db.VarChar(120)
+  pagaditoReferencia String?  @db.VarChar(60)
+  /// Lo que declaró quien pagó por transferencia. El monto y la moneda son los que se le pidieron.
+  transferenciaBanco      String?  @db.VarChar(40)
+  transferenciaReferencia String?  @db.VarChar(40)
+  transferenciaMonto      Decimal? @db.Decimal(12, 2)
+  transferenciaMoneda     String?  @db.VarChar(5)
+  /// Clave del comprobante en S3. Es privado: se abre desde la pantalla de revisión.
+  transferenciaComprobante String? @db.VarChar(255)
+  motivoRechazo           String?  @db.VarChar(200)
   fechaFacturacion  DateTime  @default(now())
   fechaPago         DateTime?
   createAt          DateTime  @default(now())
@@ -154,6 +169,23 @@ model TenantInvoice {
 
   @@index([tenantId, estado])
   @@index([paypalOrderId])
+  @@index([pasarela, estado])
+  @@index([transferenciaBanco, transferenciaReferencia])
+}
+
+/// Cuentas de MediSoftCore donde las clínicas pagan su plan por transferencia.
+model CuentaBancaria {
+  id       String   @id @default(uuid()) @db.VarChar(36)
+  banco    String   @db.VarChar(40)
+  titular  String   @db.VarChar(120)
+  numero   String   @db.VarChar(40)
+  tipo     String   @default("ahorros") @db.VarChar(20)
+  moneda   String   @default("HNL") @db.VarChar(5)
+  /// Lempiras por dólar con los que se calcula el monto. Vacío si la cuenta es en dólares.
+  tasa     Decimal? @db.Decimal(10, 4)
+  activa   Boolean  @default(true)
+  createAt DateTime @default(now())
+  updateAt DateTime @updatedAt
 }
 
 model WhatsappConnection {

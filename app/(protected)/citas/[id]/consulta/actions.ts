@@ -1,7 +1,7 @@
 "use server";
 
 import { requirePermission } from "@/lib/authz";
-import { deleteTenantFileFromS3 } from "@/lib/s3";
+import { deleteTenantFileFromS3, esArchivoDeClinica } from "@/lib/s3";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -653,8 +653,9 @@ export async function getArchivosConsulta(consultaId: string) {
 
 export async function registrarArchivoConsulta(input: { ownerId: string; nombre: string; key: string; mimeType?: string; size?: number }) {
   try {
-  await requirePermission("editar_citas", "crear_citas");
+    const session = await requirePermission("editar_citas", "crear_citas");
     const { tenantId } = await getTenantContext();
+    if (!esArchivoDeClinica(input.key, { id: tenantId, slug: session.TenantSlug }, ["consultas"])) return { success: false as const, error: "Archivo no válido" };
     const consulta = await prisma.consulta.findFirst({ where: await tenantWhere<Prisma.ConsultaWhereInput>({ id: input.ownerId }), select: { id: true } });
     if (!consulta) return { success: false as const, error: "Consulta no encontrada" };
     const archivo = await prisma.consultaArchivo.create({
@@ -669,10 +670,11 @@ export async function registrarArchivoConsulta(input: { ownerId: string; nombre:
 
 export async function eliminarArchivoConsulta(id: string) {
   try {
-  await requirePermission("editar_citas", "crear_citas");
+    const session = await requirePermission("editar_citas", "crear_citas");
     const archivo = await prisma.consultaArchivo.findFirst({ where: await tenantWhere<Prisma.ConsultaArchivoWhereInput>({ id }) });
     if (!archivo) return { success: false as const, error: "Archivo no encontrado" };
-    await deleteTenantFileFromS3(archivo.key);
+    // Un registro con la ruta de otra clínica se quita de la lista, pero su archivo no se toca.
+    if (esArchivoDeClinica(archivo.key, { id: session.TenantId, slug: session.TenantSlug }, ["consultas"])) await deleteTenantFileFromS3(archivo.key);
     await prisma.consultaArchivo.delete({ where: { id: archivo.id } });
     revalidatePath("/citas");
     return { success: true as const };

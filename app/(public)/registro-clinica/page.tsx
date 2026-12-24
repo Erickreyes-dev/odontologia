@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { diasDePrueba } from "@/lib/alta-clinica";
+import { pagaditoActivo } from "@/lib/pagadito";
 import { preciosDePaquete } from "@/lib/precio-paquete";
 import { prisma } from "@/lib/prisma";
 import { buildTenantPublicUrl } from "@/lib/tenant-url";
+import { hayTransferencia } from "@/lib/transferencias";
 import { idiomaDe } from "../components/acceso/clinica-del-host";
 import { validateEmailRegistrationToken } from "../email-onboarding/actions";
 import { RegistroClinicaWizard } from "./registro-clinica-wizard";
@@ -14,14 +16,15 @@ export const metadata: Metadata = {
   alternates: { canonical: "/registro-clinica" },
 };
 
-type Busqueda = { lang?: string; plan?: string; emailToken?: string; paypal?: string; token?: string };
+type Busqueda = { lang?: string; plan?: string; emailToken?: string; paypal?: string; token?: string; factura?: string };
 
 export default async function RegistroClinicaPage({ searchParams }: { searchParams: Promise<Busqueda> }) {
-  const { lang: pedido, plan, emailToken, paypal, token } = await searchParams;
-  const [lang, paquetes, enlace] = await Promise.all([
+  const { lang: pedido, plan, emailToken, paypal, token, factura } = await searchParams;
+  const [lang, paquetes, enlace, conTransferencia] = await Promise.all([
     idiomaDe(pedido),
     prisma.paquete.findMany({ where: { activo: true }, orderBy: [{ maxUsuarios: "asc" }, { createAt: "asc" }] }),
     typeof emailToken === "string" ? validateEmailRegistrationToken(emailToken) : null,
+    hayTransferencia(),
   ]);
   const fecha = new Intl.DateTimeFormat(lang === "en" ? "en-US" : "es-HN", { day: "numeric", month: "long", timeZone: "America/Tegucigalpa" });
 
@@ -48,7 +51,9 @@ export default async function RegistroClinicaPage({ searchParams }: { searchPara
           : null
       }
       errorDelEnlace={enlace && !enlace.valid ? enlace.error : null}
-      pago={paypal === "success" && typeof token === "string" ? { orden: token } : paypal === "cancelled" ? "cancelado" : null}
+      conTarjeta={pagaditoActivo()}
+      conTransferencia={conTransferencia}
+      pago={typeof factura === "string" ? { orden: factura, conTarjeta: true } : paypal === "success" && typeof token === "string" ? { orden: token, conTarjeta: false } : paypal === "cancelled" ? "cancelado" : null}
     />
   );
 }

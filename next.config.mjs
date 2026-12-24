@@ -1,5 +1,11 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  experimental: {
+    // Los comprobantes de transferencia pesan hasta 5 MB y viajan con el resto de los datos del pago.
+    serverActions: { bodySizeLimit: "6mb" },
+    // Un poco más que MAXIMO_ARCHIVO (lib/archivos.ts). Next corta en silencio lo que pase de aquí; por defecto, 10 MB.
+    middlewareClientMaxBodySize: "26mb",
+  },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "images.unsplash.com" },

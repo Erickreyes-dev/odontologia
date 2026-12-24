@@ -136,6 +136,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { titleKey: "nav.siteSummary", url: "/dashboard-admin", permiso: "ver_dashboard_admin" },
       { titleKey: "nav.clinics", url: "/tenants", permiso: "ver_tenants" },
       { titleKey: "sidebar.packages", url: "/paquetes", permiso: "ver_paquetes" },
+      { titleKey: "nav.siteTransfers", url: "/dashboard-admin/transferencias", permiso: "gestionar_tenants" },
       { titleKey: "nav.siteAccess", url: "/dashboard-admin/accesos", permiso: "gestionar_tenants" },
     ],
   },

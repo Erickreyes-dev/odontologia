@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
+import { ARCHIVO_MUY_GRANDE, MAXIMO_ARCHIVO } from "@/lib/archivos";
 
-const MAX_IMAGE_SIZE_BYTES = 150 * 1024 * 1024;
-const MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024;
+const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"]);
 
 function getS3Config() {
@@ -120,7 +120,7 @@ function extensionFor(file: S3UploadFile, fallback = "bin") {
 export async function uploadTenantImageToS3(params: { tenantId: string; file: S3UploadFile; folder: "logos" | "landing" }) {
   const { file, tenantId, folder } = params;
   if (!file.type || !ALLOWED_IMAGE_TYPES.has(file.type)) throw new Error("Seleccione una imagen PNG, JPG, WEBP, GIF o SVG.");
-  if (file.size > MAX_IMAGE_SIZE_BYTES) throw new Error("La imagen es demasiado grande");
+  if (file.size > MAX_IMAGE_SIZE_BYTES) throw new Error("La imagen pesa más de 5 MB. Elige una más liviana.");
 
   const extension = extensionFor(file);
   const key = `tenants/${tenantId}/${folder}/${crypto.randomUUID()}.${extension}`;
@@ -129,9 +129,19 @@ export async function uploadTenantImageToS3(params: { tenantId: string; file: S3
   return key;
 }
 
+/**
+ * Si la ruta es de un archivo de esta clínica en una de esas carpetas. La ruta la manda el navegador: sin esta revisión,
+ * una clínica podría registrar como suyo el archivo de otra y borrarlo.
+ */
+export function esArchivoDeClinica(key: unknown, clinica: { id?: string | null; slug?: string | null }, carpetas: string[]): key is string {
+  if (typeof key !== "string") return false;
+  const [raiz, duena, carpeta, archivo, ...resto] = key.split("/");
+  return raiz === "tenants" && Boolean(duena) && (duena === clinica.slug || duena === clinica.id) && carpetas.includes(carpeta) && Boolean(archivo) && archivo !== "." && archivo !== ".." && resto.length === 0;
+}
+
 export async function uploadTenantFileToS3(params: { tenantFolder: string; file: S3UploadFile; folder: "consultas" | "pacientes" }) {
   const { file, tenantFolder, folder } = params;
-  if (file.size > MAX_FILE_SIZE_BYTES) throw new Error("El archivo supera el límite de 1GB.");
+  if (file.size > MAXIMO_ARCHIVO) throw new Error(ARCHIVO_MUY_GRANDE);
 
   const safeName = sanitizeFileName(file.name || "archivo");
   const baseName = safeName.includes(".") ? safeName.slice(0, safeName.lastIndexOf(".")) : safeName;
@@ -142,6 +152,7 @@ export async function uploadTenantFileToS3(params: { tenantFolder: string; file:
   return { key, originalName: file.name || safeName, nombre: safeName };
 }
 
+export async function subirAS3(key: string, datos: Buffer, tipo: string) { await signedS3Request("PUT", key, datos, tipo); }
 export async function getTenantImageFromS3(key: string) { return signedS3Request("GET", key); }
 export async function getTenantFileFromS3(key: string) { return signedS3Request("GET", key); }
 export async function deleteTenantImageFromS3(key: string) { return signedS3Request("DELETE", key); }

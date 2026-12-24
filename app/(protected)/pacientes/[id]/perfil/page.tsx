@@ -1,135 +1,78 @@
-import { getSession, getSessionPermisos } from "@/auth";
-import HeaderComponent from "@/components/HeaderComponent";
-import NoAcceso from "@/components/noAccess";
-import { User } from "lucide-react";
 import { redirect } from "next/navigation";
-import { getArchivosPaciente, getConstanciasMedicasByPaciente, getConsultasResumenByPaciente, getPacienteById } from "../../actions";
-import { getCitasByPaciente } from "@/app/(protected)/citas/actions";
+import { getSession } from "@/auth";
 import { getCotizacionesByPaciente } from "@/app/(protected)/cotizaciones/actions";
-import { getPlanesByPaciente } from "@/app/(protected)/planes-tratamiento/actions";
-import { getFinanciamientosPorPaciente, getPagosByPaciente } from "@/app/(protected)/pagos/actions";
-import { PacientePerfil } from "./components/paciente-perfil";
-import type { Prisma } from "@/lib/generated/prisma";
+import NoAcceso from "@/components/noAccess";
+import { diaEnZona } from "@/lib/fecha-clinica";
 import { prisma } from "@/lib/prisma";
-import { tenantWhere } from "@/lib/tenant-query";
+import { getZonaClinica } from "@/lib/zona-clinica";
+import { getArchivosPaciente, getConstanciasMedicasByPaciente, getPacienteById } from "../../actions";
+import { PerfilPaciente } from "./components/PerfilPaciente";
+import { citasClave, diaGuardado, edadEn, getAlertas, getCitasPerfil, getDineroPerfil, getNombres, getPlanesPerfil } from "./perfil-datos";
+import { SECCIONES, type PermisosPerfil } from "./perfil-tipos";
 
-export default async function PacientePerfilPage(
-  props: {
-    params: Promise<{ id: string }>;
-  }
-) {
-  const params = await props.params;
-  const permisos = await getSessionPermisos();
-  const session = await getSession();
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ ver?: string | string[] }> };
 
-  if (!permisos?.includes("ver_pacientes")) {
-    return <NoAcceso />;
-  }
+export default async function PacientePerfilPage({ params, searchParams }: Props) {
+  const [{ id }, { ver }, session] = await Promise.all([params, searchParams, getSession()]);
+  const permisos = session?.Permiso ?? [];
+  if (!session?.TenantId || !permisos.includes("ver_pacientes")) return <NoAcceso />;
 
-  const [paciente, citas, cotizaciones, planes, pagos, financiamientos, constancias, archivosPaciente, consultas] = await Promise.all([
-    getPacienteById(params.id),
-    getCitasByPaciente(params.id),
-    getCotizacionesByPaciente(params.id),
-    getPlanesByPaciente(params.id),
-    getPagosByPaciente(params.id),
-    getFinanciamientosPorPaciente(params.id),
-    getConstanciasMedicasByPaciente(params.id),
-    getArchivosPaciente(params.id),
-    getConsultasResumenByPaciente(params.id),
+  const zona = await getZonaClinica();
+  const hoy = diaEnZona(new Date(), zona);
+  const [paciente, historia, planes, dinero, alertas, cotizaciones, constancias, archivos, clinica, nombres] = await Promise.all([
+    getPacienteById(id),
+    getCitasPerfil(id, zona),
+    getPlanesPerfil(id, zona),
+    getDineroPerfil(id, hoy, zona),
+    getAlertas(id),
+    getCotizacionesByPaciente(id),
+    getConstanciasMedicasByPaciente(id),
+    getArchivosPaciente(id),
+    prisma.tenant.findUnique({ where: { id: session.TenantId }, select: { contactoCorreo: true, telefono: true } }),
+    getNombres(id),
   ]);
+  if (!paciente || !nombres) redirect("/pacientes");
 
-  const consultasConOdontograma = await prisma.consulta.findMany({
-    where: {
-      cita: {
-        pacienteId: params.id,
-      },
-      piezasTratadas: {
-        not: null,
-      },
-    },
-    select: {
-      id: true,
-      piezasTratadas: true,
-      odontogramaDetalle: true,
-      fechaConsulta: true,
-      cita: { select: { fechaHora: true } },
-    },
-  });
-
-  const fechaDe = (consulta: (typeof consultasConOdontograma)[number]) => consulta.fechaConsulta ?? consulta.cita.fechaHora;
-
-  // Del registro más reciente al más antiguo: el odontograma muestra el último estado de cada cara.
-  const odontogramaDetalleHistorico = [...consultasConOdontograma]
-    .sort((a, b) => fechaDe(b).getTime() - fechaDe(a).getTime())
-    .flatMap((consulta) => {
-    if (!consulta.odontogramaDetalle) return [];
-    try {
-      const parsed = JSON.parse(consulta.odontogramaDetalle);
-      const fecha = fechaDe(consulta).toISOString();
-      return Array.isArray(parsed) ? parsed.map((entry) => ({ ...entry, fecha })).reverse() : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const piezasTratadasHistoricas = Array.from(
-    new Set(
-      consultasConOdontograma.flatMap((consulta) => {
-        if (!consulta.piezasTratadas) return [];
-        try {
-          const parsed = JSON.parse(consulta.piezasTratadas);
-          if (!Array.isArray(parsed)) return [];
-          return parsed.filter((piece): piece is number => typeof piece === "number");
-        } catch {
-          return [];
-        }
-      })
-    )
-  ).sort((a, b) => a - b);
-
-  if (!paciente) {
-    redirect("/pacientes");
-  }
-
-  const seguro = paciente.seguroId 
-    ? await prisma.seguro.findFirst({ where: await tenantWhere<Prisma.SeguroWhereInput>({ id: paciente.seguroId }), select: { nombre: true } })
-    : null;
-
-  const tenantContactInfo = session?.TenantId
-    ? await prisma.tenant.findUnique({
-        where: { id: session.TenantId },
-        select: { contactoCorreo: true, telefono: true },
-      })
-    : null;
-
-  const clinicInfo = {
-    nombre: session?.TenantNombre ?? "Clinica",
-    correo: tenantContactInfo?.contactoCorreo ?? null,
-    telefono: tenantContactInfo?.telefono ?? null,
+  const puede: PermisosPerfil = {
+    editar: permisos.includes("editar_pacientes"),
+    constancias: permisos.includes("editar_pacientes") || permisos.includes("crear_pacientes"),
+    verCitas: permisos.includes("ver_citas"),
+    crearCitas: permisos.includes("ver_citas") && permisos.includes("crear_citas"),
+    editarCitas: permisos.includes("ver_citas") && permisos.includes("editar_citas"),
+    verPlanes: permisos.includes("ver_planes_tratamiento"),
+    crearPlanes: permisos.includes("crear_planes_tratamiento"),
+    editarPlanes: permisos.includes("editar_planes_tratamiento"),
+    crearCotizaciones: permisos.includes("crear_cotizaciones"),
+    editarCotizaciones: permisos.includes("editar_cotizaciones"),
+    verCobros: permisos.includes("ver_pagos"),
   };
 
+  const nacimiento = paciente.fechaNacimiento ? diaGuardado(paciente.fechaNacimiento, zona) : null;
+
   return (
-    <div className="container mx-auto py-2">
-      <HeaderComponent
-        Icon={User}
-        description="Perfil del paciente con su informacion y citas."
-        screenName="Perfil del Paciente"
-      />
-      <PacientePerfil 
-        paciente={paciente} 
-        citas={citas} 
-        cotizaciones={cotizaciones}
-        planes={planes}
-        pagos={pagos}
-        financiamientos={financiamientos}
-        seguroNombre={seguro?.nombre}
-        clinicInfo={clinicInfo}
-        constancias={constancias}
-        piezasTratadasHistoricas={piezasTratadasHistoricas}
-        odontogramaDetalleHistorico={odontogramaDetalleHistorico}
-        archivosPaciente={archivosPaciente}
-        consultas={consultas}
-      />
-    </div>
+    <PerfilPaciente
+      edad={nacimiento ? edadEn(nacimiento, hoy) : null}
+      alertas={alertas}
+      debe={dinero.debe}
+      vencido={dinero.vencido}
+      {...citasClave(historia.citas, hoy, zona)}
+      inicial={SECCIONES.find((seccion) => seccion === ver) ?? "resumen"}
+      hoy={hoy}
+      paciente={{ ...paciente, id }}
+      nacimiento={nacimiento}
+      nombres={nombres}
+      clinica={{ nombre: session.TenantNombre ?? "Clínica", correo: clinica?.contactoCorreo ?? null, telefono: clinica?.telefono ?? null }}
+      puede={puede}
+      citas={historia.citas}
+      odontograma={historia.odontograma}
+      piezasTratadas={historia.piezasTratadas}
+      planes={planes}
+      cotizaciones={cotizaciones.map((cotizacion) => ({ ...cotizacion, dia: diaGuardado(cotizacion.fecha, zona) }))}
+      pendiente={dinero.pendiente}
+      pagos={dinero.pagos}
+      financiamientos={dinero.financiamientos}
+      constancias={constancias.map((constancia) => ({ id: constancia.id, dia: diaEnZona(constancia.fechaGeneracion, zona), motivo: constancia.motivo, diasReposo: constancia.diasReposo, medico: constancia.medicoNombre }))}
+      archivos={archivos}
+    />
   );
 }
