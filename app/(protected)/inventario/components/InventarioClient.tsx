@@ -70,7 +70,7 @@ export function InventarioClient({ productos, uso, desde, hasta, hoy, permisos, 
         ) : null}
       </EncabezadoCatalogo>
 
-      <nav aria-label="Inventario" className="mt-3 flex gap-5 overflow-x-auto border-b">
+      <nav aria-label="Inventario" className="mt-3 flex gap-5 overflow-x-auto overflow-y-hidden border-b">
         {[
           { href: "/inventario", nombre: "Productos", activa: !uso },
           { href: "/inventario?ver=uso", nombre: "Uso en consultas", activa: Boolean(uso) },

@@ -127,7 +127,7 @@ export function CobrosClient({ pestana, hoy, buscar: buscarInicial, porCobrar, c
         </div>
       </header>
 
-      <nav aria-label="Cobros" className="mt-3 flex gap-5 overflow-x-auto border-b">
+      <nav aria-label="Cobros" className="mt-3 flex gap-5 overflow-x-auto overflow-y-hidden border-b">
         {pestanas.map(({ clave, nombre, total }) => (
           <Link
             key={clave}

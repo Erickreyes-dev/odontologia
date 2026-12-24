@@ -100,7 +100,7 @@ export function PerfilSecciones({ inicial, hoy, paciente, nacimiento, nombres, c
 
   return (
     <>
-      <nav ref={barra} aria-label="Secciones del paciente" className="mt-5 flex gap-5 overflow-x-auto border-b">
+      <nav ref={barra} aria-label="Secciones del paciente" className="mt-5 flex gap-5 overflow-x-auto overflow-y-hidden border-b">
         {pestanas.map(([clave, nombre, cuantos]) => (
           <button
             key={clave}

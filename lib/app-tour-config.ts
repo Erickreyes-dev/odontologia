@@ -131,11 +131,11 @@ export const APP_TOUR_ROUTES: RouteTourConfig[] = [
     key: "/pacientes",
     title: "Pacientes",
     description:
-      "Gestiona expedientes y datos demográficos para tener continuidad clínica en cada consulta.",
+      "Todos tus pacientes, con su última visita y su próxima cita.",
     steps: moduleSteps(
       "Pacientes",
-      "Aquí gestionas expedientes clínicos y datos de contacto para dar seguimiento completo a cada persona atendida.",
-      "Cuando ubiques al paciente, continúa hacia cotizaciones, planes o pagos según la etapa de su tratamiento.",
+      "Busca por nombre, identidad, teléfono o correo, y toca un paciente para abrir su perfil.",
+      "En los tres puntos de cada paciente puedes agendarle una cita, escribirle por WhatsApp o editar sus datos.",
     ),
   },
   {
